@@ -15,6 +15,9 @@ const CODIGOS: Record<number, string> = {
   // Destinatario
   131026: 'El número no puede recibir mensajes: puede no tener WhatsApp, estar mal escrito o haber cambiado.',
   131052: 'No se pudo acceder al archivo adjunto.',
+  // Visto en producción (17star, 19-23/11/2026) con audios grabados en el chat: Meta
+  // acepta el envío y lo rechaza segundos después, sin decir qué le molestó.
+  131053: 'WhatsApp no pudo procesar el archivo y no lo entregó. Volvé a grabarlo o adjuntarlo y reenvialo.',
 
   // Límites y calidad
   130429: 'Se superó el límite de envíos por segundo. Reintentá en unos minutos.',

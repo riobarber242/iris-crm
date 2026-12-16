@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import { formatRelativeTime } from '@/lib/formatRelativeTime';
 import { linkify } from '@/lib/linkify';
 import { motivoDeFallo } from '@/lib/meta-error';
+import { reportAudioFailure, flushAudioFailures } from '@/lib/audio/reportFailure';
 import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
@@ -1260,6 +1261,9 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
   }
 
   // ── Audio recording ────────────────────────────────────────────────────
+  // Fallas que quedaron encoladas por falta de red: se mandan al abrir un chat.
+  useEffect(() => { void flushAudioFailures(); }, [contactId]);
+
   const startRecording = useCallback(async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1279,6 +1283,11 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
       mr.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(audioChunksRef.current, { type: mr.mimeType });
+        if (blob.size === 0) {
+          setSendError('La grabación quedó vacía: el micrófono no entregó audio. Revisá que no lo esté usando otra app y volvé a grabar.');
+          reportAudioFailure({ contactId, stage: 'grabacion', message: 'Grabación vacía (0 bytes)', mime: mr.mimeType, size: 0 });
+          return;
+        }
         setAudioBlob(blob);
         setAudioPreviewUrl(URL.createObjectURL(blob));
       };
@@ -1287,10 +1296,11 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
       setIsRecording(true);
       setRecordingSeconds(0);
       recordingTimerRef.current = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
-    } catch {
+    } catch (err: any) {
+      reportAudioFailure({ contactId, stage: 'grabacion', message: `${err?.name ?? 'Error'}: ${err?.message ?? err}` });
       alert('No se pudo acceder al micrófono. Verificá los permisos del navegador.');
     }
-  }, []);
+  }, [contactId]);
 
   const stopRecording = useCallback(() => {
     if (recordingTimerRef.current) { clearInterval(recordingTimerRef.current); recordingTimerRef.current = null; }
@@ -1502,11 +1512,26 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
     setSendError(null);
     try {
       const res = await fetchWithTimeout('/api/messages/audio', { method: 'POST', body: form }, 30000);
-      const saved = (res.ok || res.status === 207) ? await res.json() : null;
-      if (!saved || saved.status === 'failed') setSendError((saved as any)?.error || 'No se pudo enviar el audio. Volvé a grabarlo y reintentá.');
+      const data = await res.json().catch(() => null);
+      const saved = res.ok ? data : null;
+      if (!saved || saved.status === 'failed') {
+        setSendError(data?.error
+          || (res.status === 413
+            ? 'El audio es demasiado largo para enviarlo. Grabá uno más corto.'
+            : `No se pudo enviar el audio (error ${res.status}). Reintentá.`));
+      }
+      // Nuestra ruta siempre responde JSON y registra sus propias fallas. Si no hay
+      // JSON, cortó la plataforma (413, 504…); el 401 tampoco llega a registrarse.
+      if (!data || res.status === 401) {
+        reportAudioFailure({ contactId, stage: 'respuesta', httpStatus: res.status, message: data?.error ?? `Respuesta HTTP ${res.status} sin JSON`, mime: blob.type, size: blob.size });
+      }
       setMessages((m) => reconcileSent(m, temp, saved));
-    } catch {
-      setSendError('No se pudo enviar el audio. Revisá tu conexión y reintentá.');
+    } catch (err: any) {
+      const timeout = err?.name === 'AbortError';
+      setSendError(timeout
+        ? 'El audio tardó más de 30 segundos en enviarse. Fijate si aparece en el chat antes de reintentar.'
+        : 'No se pudo enviar el audio: falló la conexión con el servidor. Revisá tu internet y reintentá.');
+      reportAudioFailure({ contactId, stage: 'red', message: timeout ? 'Timeout de 30 s' : `${err?.name ?? 'Error'}: ${err?.message ?? err}`, mime: blob.type, size: blob.size });
       setMessages((m) => m.map((msg) => msg === temp ? { ...msg, status: 'failed' } : msg));
     }
     if (preview) URL.revokeObjectURL(preview);

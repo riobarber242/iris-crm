@@ -10,6 +10,7 @@ import { decideBotResponse, BOT_FLOW_STATES } from './bot-decision';
 import { notifyContactAgents } from '../push';
 import { generateBotResponse } from '../groq';
 import { insertMessage } from '../messages';
+import { logAudioFailure } from '../audio/failures';
 import { fireClickAutoReply } from '../campaigns/click-autoreply-runner';
 import { planForTenant } from '../plan-guard';
 import { hasFeature } from '../plan';
@@ -449,6 +450,25 @@ async function processStatus(status: any) {
       .update({ error_code: errCode, error_title: errTitle, error_message: errMsg })
       .eq('whatsapp_message_id', wamid);
     if (errUpd) console.warn('[status] No se guardó el detalle del error en messages (¿columnas error_* migradas?):', errUpd.message);
+  }
+
+  // Audio del operador que Meta aceptó y rechazó después (típico: 131053). El POST
+  // ya había respondido OK, así que este webhook es el único lugar donde se ve.
+  if (newStat === 'failed') {
+    const { data: msg } = await supabaseAdmin
+      .from('messages')
+      .select('tenant_id, contact_id')
+      .eq('whatsapp_message_id', wamid)
+      .eq('role', 'human')
+      .like('content', '%/operator-audio/%')
+      .limit(1)
+      .maybeSingle();
+    if (msg) {
+      await logAudioFailure({
+        tenant_id: msg.tenant_id, contact_id: msg.contact_id, stage: 'rechazo_meta',
+        error_code: errCode, error_message: errMsg ?? errTitle, whatsapp_message_id: wamid,
+      });
+    }
   }
 
   // ── Tracking de campañas ────────────────────────────────────────────────────

@@ -5,7 +5,7 @@ import { toOggOpus } from '@/lib/audio/toOggOpus';
 
 // POST /api/internal/messages/audio — nota de voz en el chat interno.
 // multipart/form-data: file, roomId?. El navegador graba en webm/opus (Chrome)
-// u ogg/opus (Firefox); remuxeamos a OGG/Opus reusando toOggOpus (igual criterio
+// u ogg/opus (Firefox); recodificamos a OGG/Opus reusando toOggOpus (igual criterio
 // que /api/messages/audio) para que el <audio> reproduzca consistente en el CRM.
 // Como es interno, NO se envía a WhatsApp/Meta. Se guarda en el bucket
 // 'comprobantes' con prefijo interno-audio/${tenant_id}/${room_id}/.
@@ -27,13 +27,13 @@ export async function POST(req: NextRequest) {
     const rawBuffer = Buffer.from(await file.arrayBuffer());
 
     // Si ya viene en ogg (Firefox) se saltea; si viene en webm/opus (Chrome) se
-    // remuxea copiando el stream (-c:a copy): rápido y sin pérdida.
+    // recodifica (ver toOggOpus).
     let audioBuffer: Buffer = rawBuffer;
     if (baseMime !== 'audio/ogg') {
       try {
         audioBuffer = await toOggOpus(rawBuffer);
       } catch (err) {
-        console.error('[internal/messages/audio] remux a ogg/opus falló:', err);
+        console.error('[internal/messages/audio] conversión a ogg/opus falló:', err);
         return NextResponse.json({ error: 'No se pudo convertir el audio a formato compatible.' }, { status: 500 });
       }
     }
