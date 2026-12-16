@@ -11,14 +11,11 @@ import { decryptSecret } from '@/lib/secure-secret';
 //     envío), no algo que se esconda entre 78 warnings.
 //
 // Dos resultados posibles, y la diferencia entre ellos es el punto del PR5:
-//   · Sin *_enc            → null. La fila NO tiene secreto propio y el caller
-//                            usa el global de env (el caso legítimo de 17Star).
+//   · Sin *_enc            → null. La fila NO tiene secreto cargado y el caller
+//                            corta con un error claro (no hay global de respaldo).
 //   · Con *_enc que NO abre → THROW. La fila SÍ tiene secreto propio y no lo
 //                            podemos leer. Antes se degradaba al plano; ahora
-//                            rompe ruidoso, porque la alternativa es que
-//                            resolveCreds caiga al token global y el tenant salga
-//                            a enviar con la identidad de OTRO: WABA equivocada y
-//                            webhooks rechazados por firma.
+//                            rompe ruidoso.
 //
 // Un envío que falla ruidoso se arregla en minutos; uno que sale con la identidad
 // equivocada quema la WABA del cliente y nadie se entera.

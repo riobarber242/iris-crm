@@ -16,7 +16,7 @@ export type TenantWaba = {
 };
 
 // WABA "principal" del tenant, con la MISMA prioridad que el resto del proyecto:
-// número default activo → columna legacy del tenant → env global. Se usa como
+// número default activo → columna legacy del tenant. Se usa como
 // default cuando el usuario no eligió una línea explícita.
 export async function resolveWaba(tenantId: string): Promise<string | null> {
   const { data: num } = await supabaseAdmin
@@ -28,7 +28,7 @@ export async function resolveWaba(tenantId: string): Promise<string | null> {
     .from('tenants').select('whatsapp_waba_id').eq('id', tenantId).maybeSingle();
   if (t?.whatsapp_waba_id) return t.whatsapp_waba_id;
 
-  return process.env.WHATSAPP_BUSINESS_ACCOUNT_ID ?? process.env.WHATSAPP_WABA_ID ?? null;
+  return null;
 }
 
 // WABA de UNA línea concreta del tenant (validando que la línea sea suya).
@@ -61,10 +61,10 @@ export async function listTenantWabas(tenantId: string): Promise<TenantWaba[]> {
   }
 
   // El token se pide por la PRIMERA línea de cada WABA (la default va primera por
-  // el order de arriba). resolveCreds cae al token global si la línea no tiene uno.
+  // el order de arriba).
   const out: TenantWaba[] = [];
   for (const [wabaId, entry] of byWaba) {
-    // resolveCreds tira si no hay token propio NI token global en env. Es una
+    // resolveCreds tira si la línea no tiene token propio. Es una
     // WABA que no vamos a poder consultar, pero no puede voltear al que llama
     // (listar plantillas, dar de alta una): la salteamos.
     try {

@@ -21,16 +21,15 @@ export type AdminWaNumber = {
 
 // Salud de config de un cliente (para el punto de estado de la tarjeta). No es una
 // verificación en vivo contra Meta (eso es el botón Verificar). Mismo criterio que
-// el aviso del modal: solo hay riesgo de 401 cuando un número usa TOKEN PROPIO y le
-// falta el app_secret (con token global el app_secret sale del env, no falta nada).
+// el aviso del modal: cada número necesita su token (enviar) y su app_secret (recibir).
 //   'n' = sin números
-//   'y' = tiene números pero ninguno activo, o algún activo con token propio sin app_secret
+//   'y' = tiene números pero ninguno activo, o algún activo sin token o sin app_secret
 //   'g' = tiene activos y ninguno en riesgo
 export function numbersHealth(nums: AdminWaNumber[]): 'g' | 'y' | 'n' {
   if (!nums.length) return 'n';
   const actives = nums.filter((n) => n.active);
   if (actives.length === 0) return 'y';
-  const atRisk = actives.some((n) => n.has_token && !n.has_app_secret);
+  const atRisk = actives.some((n) => !n.has_token || !n.has_app_secret);
   return atRisk ? 'y' : 'g';
 }
 
@@ -197,10 +196,8 @@ export default function AdminTenantNumbersModal({
   }
 
   const quota = { count: numbers.length, max: tenant.max_whatsapp_numbers, full: numbers.length >= tenant.max_whatsapp_numbers };
-  // Solo hay riesgo de 401 cuando el número usa TOKEN PROPIO (app propia del cliente)
-  // y no cargó su app_secret. Con token global, el app_secret sale del env global:
-  // no falta nada, así que no se avisa.
-  const missingSecret = numbers.filter((n) => n.active && n.has_token && !n.has_app_secret).length;
+  // No hay credenciales globales de respaldo: sin token no envía, sin app_secret no recibe.
+  const missingCreds = numbers.filter((n) => n.active && (!n.has_token || !n.has_app_secret)).length;
   const suspended = tenant.status === 'suspended';
 
   return (
@@ -239,10 +236,10 @@ export default function AdminTenantNumbersModal({
 
         {error && <p style={{ fontSize: '13px', color: '#E53935', fontWeight: 600, margin: 0 }}>{error}</p>}
 
-        {missingSecret > 0 && (
+        {missingCreds > 0 && (
           <div style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', background: '#fff5da', color: '#9a6b00', borderRadius: '10px', padding: '9px 11px', fontSize: '12px', fontWeight: 600 }}>
             <span>⚠️</span>
-            <span>{missingSecret} número{missingSecret > 1 ? 's' : ''} sin <b>app_secret</b>: sus webhooks pueden fallar con 401 “Firma inválida”. Cargalo con Editar.</span>
+            <span>{missingCreds} número{missingCreds > 1 ? 's' : ''} sin <b>token</b> o sin <b>app_secret</b>: sin token no puede enviar y sin app_secret no recibe mensajes. Cargalos con Editar.</span>
           </div>
         )}
 
@@ -267,8 +264,8 @@ export default function AdminTenantNumbersModal({
                     </div>
                     <div style={{ fontFamily: 'monospace', fontSize: '11.5px', color: '#97998c', margin: '5px 0 0' }}>{n.phone_number_id}</div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 12px', marginTop: '8px', fontSize: '11.5px', color: '#5a5c52' }}>
-                      <span>token {n.has_token ? <span style={{ color: '#1a7a3a' }}>cifrado ✔</span> : 'global (env)'}</span>
-                      <span>app_secret {n.has_app_secret ? <span style={{ color: '#1a7a3a' }}>✔</span> : n.has_token ? <span style={{ color: '#9a6b00', fontWeight: 800 }}>— falta</span> : 'global (env)'}</span>
+                      <span>token {n.has_token ? <span style={{ color: '#1a7a3a' }}>cifrado ✔</span> : <span style={{ color: '#9a6b00', fontWeight: 800 }}>— falta</span>}</span>
+                      <span>app_secret {n.has_app_secret ? <span style={{ color: '#1a7a3a' }}>✔</span> : <span style={{ color: '#9a6b00', fontWeight: 800 }}>— falta</span>}</span>
                       <span>WABA {n.waba_id ? <span style={{ color: '#1a7a3a' }}>✔</span> : '—'}</span>
                     </div>
                   </div>
@@ -298,17 +295,17 @@ export default function AdminTenantNumbersModal({
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1, minWidth: '150px' }}>
                         <label style={labelStyle}>WABA ID</label>
-                        <input value={eWaba} onChange={(e) => setEWaba(e.target.value)} placeholder="(vacío = global)" style={inputStyle} />
+                        <input value={eWaba} onChange={(e) => setEWaba(e.target.value)} placeholder="necesaria para plantillas" style={inputStyle} />
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1, minWidth: '150px' }}>
                         <label style={labelStyle}>Access token</label>
-                        <input type="password" value={eTok} onChange={(e) => setETok(e.target.value)} placeholder={n.has_token ? '•••••• (vacío = sin cambio)' : '(vacío = token global)'} style={inputStyle} />
+                        <input type="password" value={eTok} onChange={(e) => setETok(e.target.value)} placeholder={n.has_token ? '•••••• (vacío = sin cambio)' : 'necesario para enviar'} style={inputStyle} />
                       </div>
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1, minWidth: '150px' }}>
                         <label style={labelStyle}>App secret</label>
-                        <input type="password" value={eSec} onChange={(e) => setESec(e.target.value)} placeholder={n.has_app_secret ? '•••••• (vacío = sin cambio)' : 'evita el 401'} style={inputStyle} />
+                        <input type="password" value={eSec} onChange={(e) => setESec(e.target.value)} placeholder={n.has_app_secret ? '•••••• (vacío = sin cambio)' : 'necesario para recibir'} style={inputStyle} />
                       </div>
                     </div>
                     <div style={{ display: 'flex', gap: '8px' }}>
@@ -360,7 +357,7 @@ export default function AdminTenantNumbersModal({
             <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', flex: 1, minWidth: '150px' }}>
                 <label style={labelStyle}>WABA ID <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0, color: '#bbb' }}>(opcional)</span></label>
-                <input value={fWaba} onChange={(e) => setFWaba(e.target.value)} placeholder="(vacío = global)" style={{ ...inputStyle, fontFamily: 'monospace' }} />
+                <input value={fWaba} onChange={(e) => setFWaba(e.target.value)} placeholder="necesaria para plantillas" style={{ ...inputStyle, fontFamily: 'monospace' }} />
               </div>
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

@@ -6,11 +6,11 @@ export function verifyMetaSignature(
   appSecret: string | undefined,
 ): boolean {
   if (!appSecret) {
-    // Sin ningún secret disponible (ni por número ni META_APP_SECRET global) NO se
+    // Sin el app_secret de la línea NO se
     // puede validar la firma → se rechaza. Antes se dejaba pasar con warning; se
     // endureció para no aceptar webhooks sin verificar. Si esto rechaza tráfico
-    // legítimo, falta configurar META_APP_SECRET (global) o el app_secret del número.
-    console.error('[verifyMetaSignature] Sin app secret (ni por número ni META_APP_SECRET global) — rechazando por no poder validar la firma.');
+    // legítimo, falta cargar el app_secret del número.
+    console.error('[verifyMetaSignature] La línea no tiene app_secret cargado — rechazando por no poder validar la firma.');
     return false;
   }
 

@@ -14,7 +14,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Avatar } from '@/components/ProfileCard';
 import { searchEmojisEs } from '@/lib/emoji-es';
 import PdfPreview from '@/components/PdfPreview';
-import { TEMPLATES, previewTemplate } from '@/lib/meta/templates';
+import { renderWithName, type ChatTemplate } from '@/lib/chat-templates';
 import CasinoCreateUserModal from '@/components/CasinoCreateUserModal';
 
 // Detecta el error de "ventana de 24h" de Meta (texto o código 131047) para
@@ -811,6 +811,23 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
   const [sendError, setSendError] = useState<string | null>(null);
   const [showTemplates,   setShowTemplates]   = useState(false);
   const [templateSending, setTemplateSending] = useState(false);
+  // Plantillas de la línea del contacto, al abrir el modal. null = cargando.
+  const [templates,     setTemplates]     = useState<ChatTemplate[] | null>(null);
+  const [templatesErr,  setTemplatesErr]  = useState(false);
+  useEffect(() => {
+    if (!showTemplates) return;
+    let cancelled = false;
+    setTemplates(null);
+    setTemplatesErr(false);
+    fetchWithTimeout(`/api/messages/template?contactId=${contactId}`, { cache: 'no-store' }, 15000)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        const data = await res.json();
+        if (!cancelled) setTemplates(data.templates ?? []);
+      })
+      .catch(() => { if (!cancelled) setTemplatesErr(true); });
+    return () => { cancelled = true; };
+  }, [showTemplates, contactId]);
 
   // Image state
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -1439,14 +1456,14 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
   }
 
   // Envía una plantilla aprobada (fallback cuando se cayó la ventana de 24h).
-  async function sendTemplate(name: string) {
+  async function sendTemplate(templateId: string) {
     if (templateSending) return;
     setTemplateSending(true);
     try {
       const res = await fetch('/api/messages/template', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ contactId, templateName: name }),
+        body:    JSON.stringify({ contactId, templateId }),
       });
       if (res.ok) {
         const saved = await res.json();
@@ -1945,15 +1962,21 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
             </p>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-              {TEMPLATES.map((t) => (
+              {templatesErr ? (
+                <p style={{ margin: 0, fontSize: '13px', color: '#d33' }}>No se pudieron cargar las plantillas. Cerrá y volvé a intentar.</p>
+              ) : templates === null ? (
+                <p style={{ margin: 0, fontSize: '13px', color: '#888' }}>Cargando plantillas…</p>
+              ) : templates.length === 0 ? (
+                <p style={{ margin: 0, fontSize: '13px', color: '#888', lineHeight: 1.45 }}>Esta línea no tiene plantillas aprobadas por Meta. Se crean y se envían a aprobar desde la pantalla de Plantillas.</p>
+              ) : templates.map((t) => (
                 <button
-                  key={t.name}
+                  key={t.id}
                   type="button"
-                  onClick={() => sendTemplate(t.name)}
-                  disabled={templateSending}
+                  onClick={() => sendTemplate(t.id)}
+                  disabled={templateSending || !t.sendable}
                   style={{
                     textAlign: 'left', background: '#F7F7F7', border: '1px solid #eee', borderRadius: '12px',
-                    padding: '12px 14px', cursor: templateSending ? 'not-allowed' : 'pointer', opacity: templateSending ? 0.6 : 1,
+                    padding: '12px 14px', cursor: templateSending || !t.sendable ? 'not-allowed' : 'pointer', opacity: templateSending || !t.sendable ? 0.6 : 1,
                   }}
                 >
                   <p style={{ margin: '0 0 4px 0', fontSize: '12px', fontWeight: 800, color: '#1a1a1a', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -1961,8 +1984,11 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
                     <span style={{ fontWeight: 600, color: '#aaa', fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>{t.language}</span>
                   </p>
                   <p style={{ margin: 0, fontSize: '13px', color: '#555', lineHeight: 1.45 }}>
-                    {previewTemplate(t)}
+                    {renderWithName(t.body, '[nombre]')}
                   </p>
+                  {!t.sendable && (
+                    <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#b45309' }}>Pide más datos que el nombre: mandala desde Campañas.</p>
+                  )}
                 </button>
               ))}
             </div>

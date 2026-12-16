@@ -10,16 +10,10 @@
 
 ## 0. Decidir el modelo de credenciales ANTES de empezar
 
-Hay dos formas de conectar un número, y definen casi todo el resto:
-
-- **App global (como Casino 17Star):** el número usa las credenciales globales de env
-  (`WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `META_APP_SECRET`, `WHATSAPP_WABA_ID`).
-  En `whatsapp_numbers` los campos `access_token` / `app_secret` / `waba_id` quedan **null**
-  (se resuelven al global). Sirve solo si el número vive dentro de la MISMA app de Meta que el resto.
-- **App propia del cliente (como Derki):** el cliente tiene su **propia app de Meta**. Entonces
-  `access_token`, `app_secret` y `waba_id` van **en la fila `whatsapp_numbers`** (NO en env).
-  Si te olvidás alguno: los webhooks entrantes dan **401 (firma inválida)** y/o los envíos usan
-  las credenciales equivocadas (las globales de otro cliente).
+Cada número usa SIEMPRE sus propias credenciales, en su fila de `whatsapp_numbers`: `access_token`,
+`app_secret` y `waba_id`. Ya no existen credenciales globales de env (salvo `WHATSAPP_VERIFY_TOKEN`).
+Si falta el `app_secret`, los entrantes dan **401**; si falta el token, los envíos fallan con un error
+claro; si el número no está cargado, sus mensajes se descartan.
 
 > Regla de oro: **un `phone_number_id` = una app de Meta**. Si el cliente trae su propia app,
 > es camino "app propia" y TODO va en la fila.
@@ -131,7 +125,7 @@ El wizard de alta crea el `system_prompt`. Revisar/cargar el resto según lo con
    restricción del lado de Meta, sin que haya nada roto en el código. Antes de tocar código,
    descartar bloqueo/restricción de la cuenta en Business Manager.
 2. **`app_secret` por número (multi-app):** un cliente con app propia DEBE tener su `app_secret`
-   en la fila `whatsapp_numbers`. Si falta y tampoco hay `META_APP_SECRET` global → el webhook
+   en la fila `whatsapp_numbers`. Si falta → el webhook
    se rechaza con 401 (fail-closed, commit 40243ff). El `verify_token` en cambio es **global y único**
    para todas las apps.
 3. **`WHATSAPP_VERIFY_TOKEN` es único global:** en Meta, todas las apps deben configurar el MISMO

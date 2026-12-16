@@ -1,71 +1,41 @@
 import axios from 'axios';
 import { supabaseAdmin } from '../db';
-import { readWaSecret, WaSecretUnreadableError } from './wa-secrets';
+import { readWaSecret } from './wa-secrets';
 
 const BASE_URL = 'https://graph.facebook.com/v21.0';
 
-function getToken(): string {
-  const token = process.env.WHATSAPP_ACCESS_TOKEN;
-  if (!token) throw new Error('[WhatsApp] WHATSAPP_ACCESS_TOKEN no configurado en Vercel env vars');
-  return token;
-}
-
-function getPhoneNumberId(): string {
-  const id = process.env.WHATSAPP_PHONE_NUMBER_ID;
-  if (!id) throw new Error('[WhatsApp] WHATSAPP_PHONE_NUMBER_ID no configurado en Vercel env vars');
-  return id;
-}
-
-// WhatsApp Business Account ID (WABA) — necesario para crear plantillas.
-function getBusinessAccountId(): string {
-  const id = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID ?? process.env.WHATSAPP_WABA_ID;
-  if (!id) throw new Error('[WhatsApp] WHATSAPP_BUSINESS_ACCOUNT_ID no configurado en Vercel env vars');
-  return id;
-}
-
-// Resuelve las credenciales de WhatsApp a usar para enviar/leer media.
-// Siempre como par atómico (nunca token de un origen con phone_id de otro):
-//  1. numberId → fila de whatsapp_numbers (el número de ESA conversación).
-//     access_token_enc null en la fila = usar el token global de env.
-//  2. tenantId → número default activo del tenant en whatsapp_numbers.
-//  3. Env vars globales (tenant Principal / sin configuración propia).
+// Credenciales de WhatsApp de una línea, SIEMPRE las suyas (token + phone_id de la
+// misma fila). No hay credenciales globales de respaldo: una línea sin token propio
+// falla con un error claro en vez de salir con la identidad de otra cuenta.
+//  1. numberId → el número de ESA conversación.
+//  2. tenantId → número default activo del tenant (contacto sin línea, o la línea
+//     se borró mientras tanto).
 export async function resolveCreds(tenantId?: string, numberId?: string | null): Promise<{ token: string; phoneId: string }> {
-  try {
-    if (numberId) {
-      const { data } = await supabaseAdmin
-        .from('whatsapp_numbers')
-        .select('id, phone_number_id, access_token_enc')
-        .eq('id', numberId)
-        .maybeSingle();
-      if (data?.phone_number_id) {
-        // null = la línea no tiene token propio → token global (legítimo).
-        // Si tiene cifrado y no abre, readWaSecret TIRA y no se degrada.
-        const token = readWaSecret(data.access_token_enc, 'access_token', data.id) || getToken();
-        return { token, phoneId: data.phone_number_id };
-      }
-    }
-    if (tenantId) {
-      const { data: def } = await supabaseAdmin
-        .from('whatsapp_numbers')
-        .select('id, phone_number_id, access_token_enc')
-        .eq('tenant_id', tenantId)
-        .eq('is_default', true)
-        .eq('active', true)
-        .maybeSingle();
-      if (def?.phone_number_id) {
-        const token = readWaSecret(def.access_token_enc, 'access_token', def.id) || getToken();
-        return { token, phoneId: def.phone_number_id };
-      }
-    }
-  } catch (err) {
-    // FAIL-CLOSED (PR5): si la línea TIENE token propio y no lo pudimos descifrar,
-    // NO degradamos al token global — sería salir a enviar con la identidad de otro
-    // tenant (WABA equivocada). Rompemos, que es recuperable; lo otro no.
-    if (err instanceof WaSecretUnreadableError) throw err;
-    console.warn('[WhatsApp] resolveCreds falló, uso env globales:', err);
+  const COLS = 'id, label, phone_number_id, access_token_enc';
+
+  if (numberId) {
+    const { data, error } = await supabaseAdmin
+      .from('whatsapp_numbers').select(COLS).eq('id', numberId).maybeSingle();
+    if (error) throw new Error(`No se pudo leer la línea de WhatsApp: ${error.message}`);
+    if (data?.phone_number_id) return credsOf(data);
   }
-  // Fallback: credenciales globales de env (tenant Principal / sin creds propias).
-  return { token: getToken(), phoneId: getPhoneNumberId() };
+
+  if (tenantId) {
+    const { data, error } = await supabaseAdmin
+      .from('whatsapp_numbers').select(COLS)
+      .eq('tenant_id', tenantId).eq('is_default', true).eq('active', true).maybeSingle();
+    if (error) throw new Error(`No se pudo leer la línea de WhatsApp: ${error.message}`);
+    if (data?.phone_number_id) return credsOf(data);
+  }
+
+  throw new Error('No hay una línea de WhatsApp activa para enviar. Cargala en Clientes → Números.');
+}
+
+// readWaSecret TIRA si el token está cifrado y no abre; null = nunca se cargó.
+function credsOf(line: { id: string; label: string | null; phone_number_id: string; access_token_enc: string | null }) {
+  const token = readWaSecret(line.access_token_enc, 'access_token', line.id);
+  if (!token) throw new Error(`La línea "${line.label ?? line.phone_number_id}" no tiene token propio. Cargalo en Clientes → Números.`);
+  return { token, phoneId: line.phone_number_id };
 }
 
 // ── Límite diario de mensajería (messaging limit tier) ───────────────────────
@@ -98,7 +68,15 @@ export async function getMessagingLimit(
   tenantId?: string,
   numberId?: string | null,
 ): Promise<{ tier: string | null; limit: number | null }> {
-  const { token, phoneId } = await resolveCreds(tenantId, numberId);
+  // Sin línea o sin token no hay techo que leer: null, como cuando Meta no responde.
+  let creds: { token: string; phoneId: string };
+  try {
+    creds = await resolveCreds(tenantId, numberId);
+  } catch (err) {
+    console.warn('[getMessagingLimit]', (err as Error)?.message ?? err);
+    return { tier: null, limit: null };
+  }
+  const { token, phoneId } = creds;
   const headers = { Authorization: `Bearer ${token}` };
 
   async function read(field: string): Promise<string | null> {
@@ -229,7 +207,7 @@ export async function sendWhatsAppTemplate(
   const creds   = await resolveCreds(tenantId, numberId);
   const token   = creds.token;
   // Un phoneNumberId explícito (ej. plantilla con número dedicado) tiene prioridad
-  // sobre el del tenant/env.
+  // sobre el del tenant.
   const phoneId = phoneNumberId ?? creds.phoneId;
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' };
 
@@ -328,10 +306,8 @@ export async function createMessageTemplate(def: {
   category: string;
   bodyText: string;
   buttons?: string[];
-}, creds?: { token?: string; wabaId?: string }): Promise<any> {
-  // Creds por tenant (envío desde el panel) o globales de env (fallback).
-  const token   = creds?.token  ?? getToken();
-  const wabaId  = creds?.wabaId ?? getBusinessAccountId();
+}, creds: { token: string; wabaId: string }): Promise<any> {
+  const { token, wabaId } = creds;
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' };
 
   // Cantidad de placeholders distintos {{n}} en el cuerpo.

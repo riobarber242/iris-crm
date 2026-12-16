@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/db';
 import { getSessionAgent } from '@/lib/current-agent';
-import { sendMetaPurchaseEvent } from '@/lib/meta/conversions';
 import { sendWhatsAppText } from '@/lib/meta/client';
 import { reconcileContactStatus } from '@/lib/contact-status';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
@@ -530,16 +529,13 @@ export async function PATCH(request: Request) {
     details:    { estado, monto: efectiveMonto ?? null, contact_id: comprobante.contact_id },
   });
 
-  // Pixel de compra + aviso "Tu recarga fue confirmada": SOLO para cargas (es una
+  // Aviso "Tu recarga fue confirmada": SOLO para cargas (es una
   // recarga del cliente). Los pagos son salidas hacia el cliente/agente: no
-  // disparan evento de compra ni el mensaje de recarga.
+  // disparan el mensaje de recarga.
   if (estado === 'verificado' && efectiveMonto && comprobante.tipo !== 'pago' && comprobante.contact_id) {
     const { data: contact, error: contactError } = await supabaseAdmin
       .from('contacts').select('phone, whatsapp_number_id').eq('id', comprobante.contact_id).eq('tenant_id', session.tenant_id).single();
     if (!contactError && contact?.phone) {
-      // Fire-and-forget: Meta Pixel purchase event
-      sendMetaPurchaseEvent(contact.phone, Number(efectiveMonto)).catch(() => {});
-
       // Auto-notificación (flag on/off + template editable). Default: activado,
       // con el texto histórico. Una sola query trae flag y template.
       const { data: settingRows } = await supabaseAdmin

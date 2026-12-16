@@ -6,8 +6,8 @@ import { readWaSecret } from '@/lib/meta/wa-secrets';
 import { PHONE_STATUS_FIELDS, pickPhoneStatus, phoneStatusSummary } from '@/lib/meta/phone-status';
 
 // Verifica un número de OTRO tenant contra la Graph API de Meta (panel admin).
-// GET /{phone_number_id} con los campos de diagnóstico (status, platform_type, calidad…) con el token del número (o el
-// global de env si la fila no tiene token propio). requireAdmin + scope por path.
+// GET /{phone_number_id} con los campos de diagnóstico (status, platform_type, calidad…) con el token del número.
+// requireAdmin + scope por path.
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   if (!(await requireAdmin())) return new NextResponse('Requiere rol admin', { status: 403 });
   const { id: tenantId } = await params;
@@ -24,17 +24,16 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     .maybeSingle();
   if (!num) return new NextResponse('Número no encontrado', { status: 404 });
 
-  // Sin token propio → token global de env. Si la línea TIENE token cifrado y
-  // no abre, readWaSecret tira: acá lo convertimos en un resultado legible,
+  // Si la línea TIENE token cifrado y no abre, readWaSecret tira: acá lo convertimos en un resultado legible,
   // porque esta pantalla existe justamente para diagnosticar la línea.
-  let token: string | undefined;
+  let token: string | null;
   try {
-    token = readWaSecret(num.access_token_enc, 'access_token', num.id) || process.env.WHATSAPP_ACCESS_TOKEN;
+    token = readWaSecret(num.access_token_enc, 'access_token', num.id);
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: `No se pudo descifrar el token de esta línea: ${err?.message ?? err}` });
   }
   if (!token) {
-    return NextResponse.json({ ok: false, error: 'Sin access token (ni propio ni global en env)' });
+    return NextResponse.json({ ok: false, error: 'Esta línea no tiene token propio cargado' });
   }
 
   try {

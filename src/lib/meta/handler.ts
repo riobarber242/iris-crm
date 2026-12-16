@@ -1,7 +1,7 @@
 import axios from 'axios';
 import { verifyMetaSignature } from './verify';
 import { sendWhatsAppText, resolveCreds, withTransientRetry } from './client';
-import { readWaSecret, WaSecretUnreadableError } from './wa-secrets';
+import { readWaSecret } from './wa-secrets';
 import { getOfflineMsg } from '../bot-config';
 import { supabaseAdmin } from '../db';
 import { irisSystemPrompt } from '../system-prompt';
@@ -17,73 +17,40 @@ import { hasFeature } from '../plan';
 import { after } from 'next/server';
 import { makeThumb, thumbPathFor } from '../thumb-generate';
 
-// Tenant principal (fallback cuando no se puede resolver por whatsapp_phone_id).
-const PRINCIPAL_TENANT_ID = '00000000-0000-0000-0000-000000000001';
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// Resuelve tenant + número a partir del phone_number_id que llega en el webhook.
-//  1. whatsapp_numbers (multi-número por tenant).
-//  2. Compat: tenants.whatsapp_phone_id (números aún no migrados a la tabla).
-//  3. Sin match (o error) → Principal, sin número (numberId null = el envío
-//     cae al default del tenant / env globales vía resolveCreds).
-async function resolveTenantAndNumber(
-  phoneNumberId: string | undefined,
-): Promise<{ tenantId: string; numberId: string | null }> {
-  if (!phoneNumberId) return { tenantId: PRINCIPAL_TENANT_ID, numberId: null };
-  try {
-    const { data: num } = await supabaseAdmin
-      .from('whatsapp_numbers').select('id, tenant_id')
-      .eq('phone_number_id', phoneNumberId).maybeSingle();
-    if (num) return { tenantId: num.tenant_id, numberId: num.id };
+type WaLine = { id: string; tenant_id: string; phone_number_id: string; app_secret_enc: string | null };
 
-    const { data } = await supabaseAdmin
-      .from('tenants').select('id').eq('whatsapp_phone_id', phoneNumberId).maybeSingle();
-    return { tenantId: data?.id ?? PRINCIPAL_TENANT_ID, numberId: null };
-  } catch (err) {
-    console.warn('[webhook] resolveTenantAndNumber falló, uso Principal:', err);
-    return { tenantId: PRINCIPAL_TENANT_ID, numberId: null };
-  }
-}
-
-// phone_number_id del payload (ya parseado), para resolver el app secret ANTES de
-// validar la firma. Un webhook = una app de Meta, así que el primero alcanza.
-function extractPhoneNumberId(payload: any): string | undefined {
+// Líneas de IRIS a las que les habla este webhook, por phone_number_id. Un número
+// que no está cargado (línea borrada) no aparece en el mapa y se descarta: antes
+// caía en el tenant Principal. Tira si la base no responde, para no confundir "no
+// la pude leer" con "no existe" y perder un mensaje real.
+async function findLines(payload: any): Promise<{ ids: string[]; lines: Map<string, WaLine> }> {
+  const ids = new Set<string>();
   for (const entry of payload?.entry ?? []) {
     for (const change of entry?.changes ?? []) {
       const id = change?.value?.metadata?.phone_number_id;
-      if (id) return id;
+      if (id) ids.add(String(id));
     }
   }
-  return undefined;
+  if (ids.size === 0) return { ids: [], lines: new Map() };
+
+  const { data, error } = await supabaseAdmin
+    .from('whatsapp_numbers').select('id, tenant_id, phone_number_id, app_secret_enc')
+    .in('phone_number_id', [...ids]);
+  if (error) throw new Error(error.message);
+  return { ids: [...ids], lines: new Map((data ?? []).map((l: WaLine) => [String(l.phone_number_id), l])) };
 }
 
-// App secret con el que validar la firma del webhook:
-//   1. whatsapp_numbers.app_secret del número (app propia del cliente, ej. Derki).
-//   2. Fallback: META_APP_SECRET / WHATSAPP_APP_SECRET global (Casino 17Star).
-// Solo elige QUÉ secret probar; la autenticidad la garantiza el HMAC posterior.
-async function resolveAppSecret(phoneNumberId: string | undefined): Promise<string | undefined> {
-  const globalSecret = process.env.META_APP_SECRET ?? process.env.WHATSAPP_APP_SECRET;
-  if (!phoneNumberId) return globalSecret;
+// App secret con el que validar la firma: el de la línea. Un webhook = una app de
+// Meta, así que alcanza con el de la primera. undefined (sin secret, o cifrado y no
+// abre) = el webhook se rechaza.
+function appSecretOf(line: WaLine): string | undefined {
   try {
-    const { data } = await supabaseAdmin
-      .from('whatsapp_numbers').select('id, app_secret_enc')
-      .eq('phone_number_id', phoneNumberId).maybeSingle();
-    // null = la línea no tiene secret propio → global (legítimo, ej. 17Star).
-    const perNumber = (readWaSecret(data?.app_secret_enc, 'app_secret', data?.id) ?? '').trim();
-    return perNumber || globalSecret;
+    return (readWaSecret(line.app_secret_enc, 'app_secret', line.id) ?? '').trim() || undefined;
   } catch (err) {
-    // FAIL-CLOSED (PR5): la línea TIENE su propio app_secret y no lo pudimos
-    // descifrar. Validar con el global rechazaría igual (firmas distintas), pero
-    // con un motivo engañoso: devolvemos undefined para que el log diga
-    // "sin app secret" y quede claro que es un problema de credenciales, no una
-    // firma inválida de Meta.
-    if (err instanceof WaSecretUnreadableError) {
-      console.error(`[webhook] ${err.message} — se rechaza el webhook (fail-closed)`);
-      return undefined;
-    }
-    console.warn('[webhook] resolveAppSecret falló, uso secret global:', err);
-    return globalSecret;
+    console.error(`[webhook] ${(err as Error).message} — se rechaza el webhook (fail-closed)`);
+    return undefined;
   }
 }
 
@@ -381,19 +348,37 @@ export async function handleWhatsappWebhook(
   signature: string | undefined,
   payload: any,
 ) {
-  const phoneNumberId = extractPhoneNumberId(payload);
-  const appSecret = await resolveAppSecret(phoneNumberId);
+  let ids: string[], lines: Map<string, WaLine>;
+  try {
+    ({ ids, lines } = await findLines(payload));
+  } catch (err) {
+    // 503 → Meta reintenta más tarde (el dedup por wamid evita duplicados).
+    console.error('[webhook] No se pudieron leer las líneas, que Meta reintente:', err);
+    return { status: 503, body: 'Reintentar' };
+  }
 
+  // Nada para una línea de IRIS: avisos de la cuenta (sin número) o una línea
+  // borrada. Se descarta sin procesar, con 200 para que Meta no lo reintente.
+  if (lines.size === 0) {
+    console.warn(`[webhook] Descartado: ${ids.length ? `número desconocido (phone_number_id=${ids.join(',')})` : 'aviso sin número'}`);
+    return { status: 200, body: 'EVENT_IGNORED' };
+  }
+
+  const firstLine = lines.values().next().value!;
+  const appSecret = appSecretOf(firstLine);
   if (!verifyMetaSignature(signature, rawBody, appSecret)) {
-    console.error(`[webhook] Firma inválida — rechazando (phone_number_id=${phoneNumberId ?? 'null'})`);
+    console.error(`[webhook] Firma inválida — rechazando (phone_number_id=${firstLine.phone_number_id})`);
     return { status: 401, body: 'Firma no valida' };
   }
 
   for (const entry of payload.entry ?? []) {
     for (const change of entry.changes ?? []) {
+      const line = lines.get(String(change.value?.metadata?.phone_number_id ?? ''));
+      // La firma vale solo para las líneas de la app que firmó.
+      if (!line || (line !== firstLine && appSecretOf(line) !== appSecret)) continue;
       for (const message of change.value?.messages ?? []) {
         try {
-          await processMessage(change.value?.metadata?.phone_number_id, message, change.value?.contacts?.[0]);
+          await processMessage(line, message, change.value?.contacts?.[0]);
         } catch (err) {
           console.error('[webhook] Error no manejado en processMessage:', err);
         }
@@ -540,26 +525,25 @@ async function processStatus(status: any) {
 // ─── Core message processor ───────────────────────────────────────────────────
 
 async function processMessage(
-  _phoneNumberId: string | undefined,
+  line: WaLine,
   message: any,
   contactMeta: any,
 ) {
   const messageId = message.id   as string | undefined;
   const from      = message.from as string | undefined;
-  const type      = message.type as string;
-  const text      = (message.text?.body ?? '').trim() as string;
+  let type        = message.type as string;
+  let text        = (message.text?.body ?? '').trim() as string;
 
   console.log(`[webhook] Entrante: from=${from} type=${type} text="${text.slice(0, 60)}"`);
-  console.log(`[webhook] EnvCheck: TOKEN=${!!process.env.WHATSAPP_ACCESS_TOKEN} PHONE_ID=${!!process.env.WHATSAPP_PHONE_NUMBER_ID} SUPABASE=${!!process.env.SUPABASE_SERVICE_ROLE_KEY}`);
 
   if (!messageId || !from) {
     console.warn('[webhook] Mensaje sin id o from — ignorando');
     return;
   }
 
-  // ── Multi-tenant: resolver tenant + número por el phone_number_id del webhook ─
-  const { tenantId, numberId } = await resolveTenantAndNumber(_phoneNumberId);
-  console.log(`[webhook] tenant=${tenantId} numero=${numberId ?? 'null'} (phone_number_id=${_phoneNumberId ?? 'null'})`);
+  const tenantId = line.tenant_id;
+  const numberId = line.id;
+  console.log(`[webhook] tenant=${tenantId} numero=${numberId} (phone_number_id=${line.phone_number_id})`);
 
   // ── Deduplication ──────────────────────────────────────────────────────────
   try {
@@ -600,19 +584,23 @@ async function processMessage(
   // template que enviamos. Lo matcheamos contra campaign_message_status para
   // registrar la respuesta y contar btn1/btn2. Solo cuenta el PRIMER click de
   // cada destinatario (idempotente ante reenvíos del webhook o re-clicks). No
-  // dispara el bot.
+  // dispara el bot. Si la plantilla salió del chat y no de una campaña, el click
+  // sigue de largo como un mensaje de texto: si no, el operador no se enteraría.
   if (type === 'button') {
     const ctxWamid = message.context?.id as string | undefined;
     const payload  = (message.button?.payload ?? '') as string;
     const btnText  = (message.button?.text ?? '') as string;
+    let deCampana = true;
     console.log(`[webhook] Botón entrante: payload="${payload}" text="${btnText}" context=${ctxWamid}`);
     if (ctxWamid) {
       try {
-        const { data: cms } = await supabaseAdmin
+        const { data: cms, error: cmsErr } = await supabaseAdmin
           .from('campaign_message_status')
           .select('id, campaign_id, btn_payload, contact_id, tenant_id')
           .eq('wamid', ctxWamid)
           .maybeSingle();
+        if (cmsErr) console.error(`[button] No se pudo leer el envío context=${ctxWamid}:`, cmsErr.message);
+        deCampana = !!cmsErr || !!cms?.campaign_id;
         if (cms?.campaign_id) {
           const firstClick = !cms.btn_payload;
           await supabaseAdmin
@@ -692,7 +680,9 @@ async function processMessage(
         console.error(`[button] Tracking de botón FALLÓ context=${ctxWamid}:`, err);
       }
     }
-    return;
+    if (deCampana || !btnText.trim()) return;
+    type = 'text';
+    text = btnText.trim();
   }
 
   // ── Contact ────────────────────────────────────────────────────────────────
@@ -894,7 +884,7 @@ async function processMessage(
 
     // 2. Send via WhatsApp API — always attempt regardless of DB result.
     // Sale por el número que recibió el mensaje (numberId); si es null,
-    // resolveCreds cae al default del tenant / env globales.
+    // resolveCreds cae al default del tenant.
     try {
       const wamid = await sendWhatsAppText(from!, textResp, tenantId, numberId);
       if (dbInsertOk && insertedId) {
