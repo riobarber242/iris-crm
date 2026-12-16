@@ -134,6 +134,53 @@ export async function notifyContactAgents(assignedAgentId: string | null, tenant
   return sent;
 }
 
+// Notifica un mensaje del CHAT INTERNO a los miembros de la sala, menos al autor:
+//  - DM    → solo el otro participante.
+//  - grupo → todos los agentes y operadores activos del tenant (el admin de
+//            plataforma no participa del chat interno).
+// Devuelve cuántos push salieron.
+export async function notifyInternalRoom(
+  tenantId: string,
+  roomId: string,
+  authorId: string | null,
+  payload: PushPayload,
+): Promise<number> {
+  if (!ensureVapid()) return 0;
+
+  const { data: room, error: rErr } = await supabaseAdmin
+    .from('internal_rooms')
+    .select('kind, participant_a, participant_b')
+    .eq('id', roomId)
+    .eq('tenant_id', tenantId)
+    .maybeSingle();
+  if (rErr || !room) { console.warn('[push] No se pudo leer la sala interna:', rErr?.message ?? roomId); return 0; }
+
+  const { data: agents, error: aErr } = await supabaseAdmin
+    .from('agents')
+    .select('id')
+    .eq('active', true)
+    .eq('tenant_id', tenantId)
+    .in('role', ['agent', 'operator']);
+  if (aErr) { console.warn('[push] Error leyendo agents:', aErr.message); return 0; }
+
+  const ids = (agents ?? [])
+    .map((a: { id: string }) => a.id)
+    .filter((id: string) => id !== authorId
+      && (room.kind !== 'dm' || id === room.participant_a || id === room.participant_b));
+  if (ids.length === 0) return 0;
+
+  const { data: subs, error: sErr } = await supabaseAdmin
+    .from('push_subscriptions')
+    .select('id, subscription')
+    .in('agent_id', ids);
+  if (sErr) { console.warn('[push] Error leyendo push_subscriptions:', sErr.message); return 0; }
+
+  const results = await Promise.all((subs ?? []).map((row: { id: string; subscription: any }) => sendToSubscription(row, payload)));
+  const sent = results.filter(Boolean).length;
+  console.log(`[push] notifyInternalRoom(${room.kind}) → ${sent}/${results.length} push enviados`);
+  return sent;
+}
+
 // Notifica a los agentes activos DEL TENANT que tienen el módulo de Campañas.
 // "Tener Campañas" = admin/agent (siempre) u operador con can_see_campaigns
 // habilitado — el MISMO criterio que gatea /api/campaigns en el middleware.

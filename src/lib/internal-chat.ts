@@ -1,4 +1,6 @@
+import { after } from 'next/server';
 import { supabaseAdmin } from '@/lib/db';
+import { notifyInternalRoom } from '@/lib/push';
 import { getSessionAgent } from '@/lib/current-agent';
 import type { SessionPayload } from '@/lib/session';
 import { broadcastNewInternalMessage } from '@/lib/realtime-broadcast';
@@ -162,6 +164,17 @@ export type InternalMessageFields = {
   content:      string;
 };
 
+// Texto corto para la notificación. La media y los avisos de caja van como JSON.
+function internalPreview(content: string): string {
+  let p: any = null;
+  try { p = JSON.parse(content); } catch { /* texto plano */ }
+  if (!p || typeof p !== 'object' || !p._type) return content.slice(0, 120);
+  if (p._type === 'audio') return '🎤 Audio';
+  const text = String(p.caption ?? p.text ?? '').trim();
+  if (p._type === 'image') return text ? `📷 ${text}`.slice(0, 120) : '📷 Imagen';
+  return text.slice(0, 120) || 'Mensaje nuevo';
+}
+
 // ÚNICO punto de escritura del chat interno: inserta el mensaje y, si salió bien,
 // emite la señal de Realtime Broadcast para la sala (Fase 2). Todos los callers
 // (rutas de texto/imagen/audio y los avisos de sistema) pasan por acá, así el
@@ -181,7 +194,18 @@ export async function insertInternalMessage(
 
   // Señal de Realtime (sin contenido). No await-eamos el resultado como crítico:
   // si falla, el mensaje ya está guardado y el polling lo trae igual.
-  await broadcastNewInternalMessage(fields.room_id).catch(() => {});
+  await broadcastNewInternalMessage(fields.tenant_id, fields.room_id).catch(() => {});
+
+  // Push a los demás miembros, después de responder: no demora a quien escribe.
+  after(
+    notifyInternalRoom(fields.tenant_id, fields.room_id, fields.author_id ?? null, {
+      title: `Chat interno · ${fields.author_name ?? 'Equipo'}`,
+      body:  internalPreview(fields.content),
+      url:   `/chat-interno?sala=${fields.room_id}`,
+      kind:  'conversation', // suena, incluso con la pantalla bloqueada
+      tag:   `interno-${fields.room_id}`,
+    }).catch((err) => console.warn('[internal chat] push falló (ignorado):', err)),
+  );
   return { data, error: null };
 }
 

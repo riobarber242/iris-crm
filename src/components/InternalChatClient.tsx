@@ -11,6 +11,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { Avatar } from '@/components/ProfileCard';
 import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
 import { searchEmojisEs } from '@/lib/emoji-es';
+import { setActiveInternalRoom } from '@/lib/internal-active-room';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Chat interno del equipo (Etapa 1). Sala grupal por tenant (agente + sus
@@ -288,9 +289,27 @@ export default function InternalChatClient() {
     }
   }, [roomId]);
 
+  // Le avisa a AdminShell qué sala está en pantalla, para que no suene por ella.
+  useEffect(() => {
+    setActiveInternalRoom(roomId);
+    return () => setActiveInternalRoom(null);
+  }, [roomId]);
+
+  // Llegada desde una notificación (?sala=): abre ese DM una sola vez. La sala
+  // grupal ya es la que se abre por defecto.
+  const salaPedidaRef = useRef(true);
+  useEffect(() => {
+    if (!salaPedidaRef.current || !groupRoomId || members.length === 0) return;
+    salaPedidaRef.current = false;
+    const sala = new URLSearchParams(window.location.search).get('sala');
+    const member = sala ? members.find((m) => m.dm_room_id === sala) : undefined;
+    if (member) openDm(member);
+  }, [groupRoomId, members, openDm]);
+
   // Marca la sala como leída para este miembro + refresca el badge del sidebar.
+  // Con la pestaña oculta no: nadie lo leyó. Se marca al volver (ver abajo).
   const markRead = useCallback(async () => {
-    if (!roomId) return;
+    if (!roomId || document.visibilityState !== 'visible') return;
     try {
       await fetch('/api/internal/mark-read', {
         method: 'POST',
@@ -308,9 +327,11 @@ export default function InternalChatClient() {
     markRead();
 
     const poll = setInterval(() => { fetchMessages(); }, 8000);
+    const onVisible = () => { if (document.visibilityState === 'visible') { fetchMessages(); markRead(); } };
+    document.addEventListener('visibilitychange', onVisible);
 
     const client = getSupabaseBrowser();
-    if (!client) return () => clearInterval(poll);
+    if (!client) return () => { clearInterval(poll); document.removeEventListener('visibilitychange', onVisible); };
     supabaseRef.current = client;
 
     function onInsert(payload: any) {
@@ -370,6 +391,7 @@ export default function InternalChatClient() {
     return () => {
       disposed = true;
       clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
       if (reconnectTimer) clearTimeout(reconnectTimer);
       try { if (channelRef.current) client.removeChannel(channelRef.current); } catch (err) { console.warn('[internal chat] removeChannel (cleanup) falló:', err); }
     };

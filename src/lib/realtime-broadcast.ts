@@ -35,11 +35,16 @@ export function internalRoomTopic(roomId: string): string {
   return `internal:room:${roomId}`;
 }
 
-// Señal 'new_message' para una sala del chat interno. Sin contenido: el cliente
-// que la reciba re-fetchea sus mensajes por la API autenticada. Best-effort.
-export async function broadcastNewInternalMessage(roomId: string): Promise<void> {
-  if (!roomId) return;
-  await broadcast(internalRoomTopic(roomId), 'new_message', { room_id: roomId });
+// Señal de mensaje nuevo en el chat interno, a dos canales y sin contenido:
+//  · el de la sala → la refresca quien la tiene abierta.
+//  · el del tenant → AdminShell (montado en todo el panel) actualiza el contador y
+//    suena. Va vacía: cada cliente averigua por su API si el mensaje le toca.
+export async function broadcastNewInternalMessage(tenantId: string, roomId: string): Promise<void> {
+  if (!tenantId || !roomId) return;
+  await Promise.all([
+    broadcast(internalRoomTopic(roomId), 'new_message', { room_id: roomId }),
+    broadcast(messagesTenantTopic(tenantId), 'internal_message', {}),
+  ]);
 }
 
 // ─── Chat de clientes (messages) — Fase 2 ────────────────────────────────────

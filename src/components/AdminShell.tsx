@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useState, useEffect, useRef } from 'react';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { playPendingSound } from '@/lib/notify-sound';
+import { isViewingInternalRoom } from '@/lib/internal-active-room';
 import type { ReactNode } from 'react';
 import { useAuth } from './AuthProvider';
 import { blockedSectionsFor, hasFeature, normalizePlan } from '@/lib/plan';
@@ -238,6 +239,11 @@ export function AdminShell({ children, initialPlan }: { children: ReactNode; ini
       .on('broadcast' as any, { event: 'movimiento_change' }, () => {
         window.dispatchEvent(new CustomEvent('iris:movimiento-broadcast'));
       })
+      // Chat interno: refresca el contador (y suena) más abajo, y los no-leídos por
+      // sala si InternalChatClient está abierto.
+      .on('broadcast' as any, { event: 'internal_message' }, () => {
+        window.dispatchEvent(new Event('refresh-internal-unread'));
+      })
       .subscribe();
     return () => {
       try { sb.removeChannel(ch); } catch (err) { console.warn('[messages broadcast] removeChannel falló:', err); }
@@ -253,12 +259,21 @@ export function AdminShell({ children, initialPlan }: { children: ReactNode; ini
     if (!isInternalMember) { setInternalUnread(0); return; }
 
     let disposed = false;
+    // No-leídos por sala del fetch anterior. null = primera carga, no suena.
+    let prevByRoom: Record<string, number> | null = null;
     async function fetchInternalUnread() {
       try {
         const res = await fetch('/api/internal/unread');
         if (!res.ok) return;
         const data = await res.json();
-        if (!disposed) setInternalUnread(data.unread ?? 0);
+        if (disposed) return;
+        const byRoom: Record<string, number> = data.byRoom ?? {};
+        const prev = prevByRoom;
+        prevByRoom = byRoom;
+        if (prev && Object.entries(byRoom).some(([id, n]) => n > (prev[id] ?? 0) && !isViewingInternalRoom(id))) {
+          playPendingSound('orange');
+        }
+        setInternalUnread(data.unread ?? 0);
       } catch {}
     }
     fetchInternalUnread();
