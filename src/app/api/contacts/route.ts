@@ -31,10 +31,11 @@ export async function GET(request: Request) {
   // ?number; vacío = sin filtro por línea, como siempre.
   const numberIds = (url.searchParams.get('numbers') ?? '')
     .split(',').map((s) => s.trim()).filter(Boolean);
-  // ?scope=lineas|suelto|libre — alcance de destinatarios de una campaña:
+  // ?scope=lineas|suelto|libre|solo_lineas — alcance de destinatarios de una campaña:
   //   lineas → asignados a ?numbers MÁS los que no tienen línea (sueltos)
   //   suelto → solo los sueltos
   //   libre  → todos, sin mirar líneas
+  //   solo_lineas → ÚNICAMENTE los asignados a ?numbers (sin líneas: cero)
   // Ausente = comportamiento histórico (solo ?number/?numbers, sin unión).
   const scope = url.searchParams.get('scope');
 
@@ -42,6 +43,9 @@ export async function GET(request: Request) {
   const applyScope = (q: any) => {
     if (scope === 'libre')  return q;
     if (scope === 'suelto') return q.is('whatsapp_number_id', null);
+    if (scope === 'solo_lineas') {
+      return q.in('whatsapp_number_id', numberIds.length > 0 ? numberIds : ['00000000-0000-0000-0000-000000000000']);
+    }
     if (scope === 'lineas') {
       // Sin líneas elegidas no hay nada que unir: sin recorte.
       if (numberIds.length === 0) return q;

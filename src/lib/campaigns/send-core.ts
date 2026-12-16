@@ -199,6 +199,8 @@ export async function campaignSentSince(campaignId: string, sinceISO: string): P
 //   'lineas' (default) → contactos de las líneas emisoras MÁS los sueltos.
 //   'suelto'           → SOLO los que no tienen línea asignada.
 //   'libre'            → todos los del tenant, sin mirar líneas.
+//   'solo_lineas'      → ÚNICAMENTE los asignados a las líneas emisoras: ni
+//                        sueltos ni contactos de otras líneas.
 //
 // Por qué en 'lineas' los sueltos se suman siempre: una base importada (ej.
 // Derki, 54.432 de 54.460 contactos sin línea) nunca habló con ninguna línea,
@@ -208,11 +210,26 @@ export async function campaignSentSince(campaignId: string, sinceISO: string): P
 // de las campañas anteriores a este cambio, que se aplica ESTRICTO como siempre:
 // meterlas en la unión les agregaría de golpe toda la base de sueltos, en
 // campañas que nadie editó y que el cron puede reanudar solo.
-export type TargetScope = 'lineas' | 'suelto' | 'libre';
+export type TargetScope = 'lineas' | 'suelto' | 'libre' | 'solo_lineas';
+
+// Alcances válidos (fuente única para validar lo que llega del asistente).
+export const TARGET_SCOPES: readonly TargetScope[] = ['lineas', 'suelto', 'libre', 'solo_lineas'];
+export function isTargetScope(x: unknown): x is TargetScope {
+  return typeof x === 'string' && (TARGET_SCOPES as readonly string[]).includes(x);
+}
+
+// uuid que no es de ninguna línea: fuerza "cero filas" sin depender de cómo
+// interprete PostgREST un `in.()` vacío.
+const NINGUNA_LINEA = '00000000-0000-0000-0000-000000000000';
 
 function applyScope(query: any, scope: TargetScope, senderIds: string[], legacyIds: string[]) {
   if (scope === 'libre')  return query;                              // sin recorte
   if (scope === 'suelto') return query.is('whatsapp_number_id', null);
+  // Estricto: sin emisoras (o con la línea ya borrada) da CERO contactos. Nunca
+  // puede caer al "sin recorte" de abajo: abriría la campaña a toda la base.
+  if (scope === 'solo_lineas') {
+    return query.in('whatsapp_number_id', senderIds.length > 0 ? senderIds : [NINGUNA_LINEA]);
+  }
 
   if (senderIds.length > 0) {
     return query.or(`whatsapp_number_id.in.(${senderIds.join(',')}),whatsapp_number_id.is.null`);
@@ -230,7 +247,7 @@ function applyScope(query: any, scope: TargetScope, senderIds: string[], legacyI
 // una campaña creada en esa ventana se sigue interpretando bien.
 export function normalizeScope(scope: unknown, filter: string): TargetScope {
   const s = String(scope ?? '').trim();
-  if (s === 'lineas' || s === 'suelto' || s === 'libre') return s;
+  if (isTargetScope(s)) return s;
   if (filter === 'suelto' || filter === 'libre') return filter;
   return 'lineas';
 }
@@ -315,6 +332,152 @@ export type SendResult = {
 
 export type SendError = { error: string; status: number };
 
+// Lo que define a quién le llega una campaña (subconjunto de la fila de campaigns).
+export type AudienceSpec = {
+  recipient_ids?: unknown;
+  sender_number_ids?: unknown;
+  target_number_ids?: unknown;
+  target_number_id?: string | null;
+  target_filter?: string | null;
+  target_scope?: unknown;
+  exclude_campaign_ids?: unknown;
+  send_limit?: number | string | null;
+};
+
+export type Audience = {
+  contacts: any[];            // a quién le llega (sin descontar los ya intentados)
+  matched: any[];             // categoría × alcance, antes de las exclusiones
+  senderNumberIds: string[];
+  excluded: {
+    optedOut: number;         // "no molestar"
+    yaContactados: number;    // los de las campañas anteriores a excluir
+    porLimite: number;        // los que corta send_limit
+    fueraDeLinea: number;     // elegidos a mano que no son de la línea (solo_lineas)
+  };
+};
+
+// Destinatarios de una campaña. SOLO LEE: la usan el envío (runCampaignBatch) y la
+// cantidad que muestra el asistente (/api/campaigns/audience), para que el número
+// que ve el operador salga de la misma regla que lo que se manda. `onFail` le dice
+// al envío cómo dejar la campaña si no se pudo resolver.
+export async function resolveAudience(
+  campaign: AudienceSpec, tenantId: string,
+): Promise<Audience | { error: string; onFail: 'borrador' | 'pausa' }> {
+  // ── Línea(s) EMISORA(s) de la campaña ───────────────────────────────────────
+  // Vacío = modo legacy: cada contacto recibe por SU línea habitual, que es como
+  // se comportaban todas las campañas antes de separar emisor y filtro.
+  const senderNumberIds: string[] = Array.isArray(campaign.sender_number_ids)
+    ? campaign.sender_number_ids.filter((x: unknown): x is string => typeof x === 'string')
+    : [];
+
+  // Selección individual (por id) tiene prioridad sobre el filtro por categoría.
+  // Se re-valida contra el tenant y se respeta `blocked`.
+  const explicitIds: string[] = Array.isArray(campaign.recipient_ids)
+    ? campaign.recipient_ids.filter((x: unknown) => typeof x === 'string')
+    : [];
+  let contacts: any[];
+  let optedOut = 0, yaContactados = 0, fueraDeLinea = 0;
+  if (explicitIds.length > 0) {
+    // Chunkeamos el `.in('id')` (URL-safety) y NO tragamos el error: antes
+    // `const { data } = ...` devolvía [] ante un 414 → "0 enviados" en silencio.
+    contacts = [];
+    for (const slice of chunk(explicitIds, IN_CHUNK)) {
+      const { data, error } = await supabaseAdmin
+        .from('contacts')
+        .select('id, phone, name, whatsapp_number_id')
+        .eq('tenant_id', tenantId)
+        .in('id', slice)
+        .neq('blocked', true);
+      if (error) {
+        return { error: `Error resolviendo destinatarios: ${error.message}`, onFail: 'borrador' };
+      }
+      contacts.push(...(data ?? []));
+    }
+    // Con alcance estricto, lo elegido a mano también tiene que ser de la línea.
+    if (campaign.target_scope === 'solo_lineas') {
+      const before = contacts.length;
+      contacts = contacts.filter((c: any) => c.whatsapp_number_id && senderNumberIds.includes(c.whatsapp_number_id));
+      fueraDeLinea = before - contacts.length;
+    }
+  } else {
+    // Filtro de línea LEGACY (campañas anteriores a separar emisor y filtro). Se
+    // aplica estricto y solo cuando NO hay emisoras: así una campaña vieja que el
+    // cron reanude resuelve exactamente el mismo universo que antes.
+    const legacyIds: string[] = Array.isArray(campaign.target_number_ids) && campaign.target_number_ids.length > 0
+      ? campaign.target_number_ids.filter((x: unknown): x is string => typeof x === 'string')
+      : (campaign.target_number_id ? [campaign.target_number_id] : []);
+    const filtro = campaign.target_filter ?? 'todos';
+    const scope  = normalizeScope(campaign.target_scope, filtro);
+    const resolved = await resolveContacts(filtro, tenantId, scope, senderNumberIds, legacyIds);
+    if ('error' in resolved) {
+      return { error: `Error resolviendo destinatarios: ${resolved.error}`, onFail: 'pausa' };
+    }
+    contacts = resolved.rows;
+  }
+  const matched = contacts;
+
+  // "No molestar" (contact_optouts): se sacan de TODA campaña, por teléfono, en los
+  // dos caminos (selección manual y filtro). Va antes del target_total para que el
+  // universo persistido ya no los cuente. Un fallo real de la query corta la tanda:
+  // seguir sin el filtro mandaría a gente que pidió que no la molesten.
+  {
+    const opt = await loadOptedOutPhones(tenantId);
+    if ('error' in opt) {
+      return { error: `Error leyendo la lista de "no molestar": ${opt.error}`, onFail: 'pausa' };
+    }
+    if (opt.phones.size > 0) contacts = contacts.filter((c: any) => !opt.phones.has(phoneKey(c.phone)));
+    optedOut = matched.length - contacts.length;
+  }
+
+  // Exclusión inteligente: no reenviar a contactos ya contactados por las
+  // campañas seleccionadas. Se re-validan los ids contra el tenant.
+  // Paginado: sin esto, de campañas anteriores con más de 1.000 envíos solo se
+  // excluían los primeros 1.000 y al resto se le volvía a mandar. Un error ahora
+  // pausa (antes se tragaba y se enviaba sin excluir).
+  const excludeIds: string[] = Array.isArray(campaign.exclude_campaign_ids) ? campaign.exclude_campaign_ids : [];
+  if (excludeIds.length > 0) {
+    const { data: ownCampaigns, error: ownErr } = await supabaseAdmin
+      .from('campaigns').select('id').eq('tenant_id', tenantId).in('id', excludeIds);
+    const validIds = (ownCampaigns ?? []).map((c: any) => c.id);
+    const prev = ownErr
+      ? { error: ownErr.message }
+      : validIds.length === 0
+      ? { rows: [] }
+      : await fetchAllPages<{ contact_id: string }>((from, to) => supabaseAdmin
+          .from('campaign_recipients').select('contact_id').in('campaign_id', validIds)
+          .order('id', { ascending: true }).range(from, to));
+    if ('error' in prev) {
+      return { error: `Error leyendo las campañas a excluir: ${prev.error}`, onFail: 'pausa' };
+    }
+    const alreadySent = new Set(prev.rows.map((r) => r.contact_id));
+    const before = contacts.length;
+    contacts = contacts.filter((c: any) => !alreadySent.has(c.id));
+    yaContactados = before - contacts.length;
+  }
+
+  // Orden estable (por id) para que el slice de send_limit y la reanudación sean
+  // deterministas entre llamadas: el `.in()` y los joins no garantizan orden.
+  contacts.sort((a: any, b: any) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+
+  // send_limit acota el universo TOTAL de la campaña (estable entre llamadas de resume).
+  const sendLimit = campaign.send_limit ? Number(campaign.send_limit) : null;
+  const sinLimite = contacts.length;
+  if (sendLimit) contacts = contacts.slice(0, sendLimit);
+
+  return {
+    contacts, matched, senderNumberIds,
+    excluded: { optedOut, yaContactados, porLimite: sinLimite - contacts.length, fueraDeLinea },
+  };
+}
+
+// Contactos a los que YA se intentó en esta campaña (éxito o fallo).
+export async function loadAttempted(campaignId: string): Promise<{ ids: Set<string> } | { error: string }> {
+  const prevDone = await fetchAllPages<{ contact_id: string }>((from, to) => supabaseAdmin
+    .from('campaign_recipients').select('contact_id').eq('campaign_id', campaignId)
+    .order('id', { ascending: true }).range(from, to));
+  return 'error' in prevDone ? prevDone : { ids: new Set(prevDone.rows.map((r) => r.contact_id)) };
+}
+
 // Corre UNA tanda de envío de la campaña (acotada por tiempo o por el techo diario).
 // opts.notifyOnPause: enviar push al pausar por el techo (true en el lanzamiento
 //   interactivo; false desde el cron, para no re-notificar en cada reintento).
@@ -342,100 +505,20 @@ export async function runCampaignBatch(
     .update({ status: 'enviando', paused_reason: null, paused_at: null })
     .eq('id', campaignId).eq('tenant_id', tenantId);
 
-  // ── Línea(s) EMISORA(s) de la campaña ───────────────────────────────────────
-  // Vacío = modo legacy: cada contacto recibe por SU línea habitual, que es como
-  // se comportaban todas las campañas antes de separar emisor y filtro.
-  const senderNumberIds: string[] = Array.isArray(campaign.sender_number_ids)
-    ? campaign.sender_number_ids.filter((x: unknown): x is string => typeof x === 'string')
-    : [];
-
-  // Selección individual (por id) tiene prioridad sobre el filtro por categoría.
-  // Se re-valida contra el tenant y se respeta `blocked`.
-  const explicitIds: string[] = Array.isArray(campaign.recipient_ids)
-    ? campaign.recipient_ids.filter((x: unknown) => typeof x === 'string')
-    : [];
-  let contacts: any[];
-  if (explicitIds.length > 0) {
-    // Chunkeamos el `.in('id')` (URL-safety) y NO tragamos el error: antes
-    // `const { data } = ...` devolvía [] ante un 414 → "0 enviados" en silencio.
-    contacts = [];
-    for (const slice of chunk(explicitIds, IN_CHUNK)) {
-      const { data, error } = await supabaseAdmin
-        .from('contacts')
-        .select('id, phone, name, whatsapp_number_id')
-        .eq('tenant_id', tenantId)
-        .in('id', slice)
-        .neq('blocked', true);
-      if (error) {
-        // Revertimos a 'borrador' para poder reintentar y devolvemos el error real.
-        await supabaseAdmin.from('campaigns').update({ status: 'borrador' }).eq('id', campaignId).eq('tenant_id', tenantId);
-        return { error: `Error resolviendo destinatarios: ${error.message}`, status: 500 };
-      }
-      contacts.push(...(data ?? []));
-    }
-  } else {
-    // Filtro de línea LEGACY (campañas anteriores a separar emisor y filtro). Se
-    // aplica estricto y solo cuando NO hay emisoras: así una campaña vieja que el
-    // cron reanude resuelve exactamente el mismo universo que antes.
-    const legacyIds: string[] = Array.isArray(campaign.target_number_ids) && campaign.target_number_ids.length > 0
-      ? campaign.target_number_ids.filter((x: unknown): x is string => typeof x === 'string')
-      : (campaign.target_number_id ? [campaign.target_number_id] : []);
-    const filtro = campaign.target_filter ?? 'todos';
-    const scope  = normalizeScope(campaign.target_scope, filtro);
-    const resolved = await resolveContacts(filtro, tenantId, scope, senderNumberIds, legacyIds);
-    if ('error' in resolved) {
-      // Igual que el fallo de "no molestar": queda pausada y la retoma el cron.
+  // Destinatarios: la MISMA función que usa el asistente para mostrar la cantidad.
+  const audience = await resolveAudience(campaign, tenantId);
+  if ('error' in audience) {
+    if (audience.onFail === 'borrador') {
+      // Revertimos a 'borrador' para poder reintentar y devolvemos el error real.
+      await supabaseAdmin.from('campaigns').update({ status: 'borrador' }).eq('id', campaignId).eq('tenant_id', tenantId);
+    } else {
+      // Queda pausada y la retoma el cron.
       await pauseForRetry(campaignId, tenantId);
-      return { error: `Error resolviendo destinatarios: ${resolved.error}`, status: 500 };
     }
-    contacts = resolved.rows;
+    return { error: audience.error, status: 500 };
   }
-
-  // "No molestar" (contact_optouts): se sacan de TODA campaña, por teléfono, en los
-  // dos caminos (selección manual y filtro). Va antes del target_total para que el
-  // universo persistido ya no los cuente. Un fallo real de la query corta la tanda:
-  // seguir sin el filtro mandaría a gente que pidió que no la molesten.
-  {
-    const opt = await loadOptedOutPhones(tenantId);
-    if ('error' in opt) {
-      await pauseForRetry(campaignId, tenantId);
-      return { error: `Error leyendo la lista de "no molestar": ${opt.error}`, status: 500 };
-    }
-    if (opt.phones.size > 0) contacts = contacts.filter((c: any) => !opt.phones.has(phoneKey(c.phone)));
-  }
-
-  // Exclusión inteligente: no reenviar a contactos ya contactados por las
-  // campañas seleccionadas. Se re-validan los ids contra el tenant.
-  // Paginado: sin esto, de campañas anteriores con más de 1.000 envíos solo se
-  // excluían los primeros 1.000 y al resto se le volvía a mandar. Un error ahora
-  // pausa (antes se tragaba y se enviaba sin excluir).
-  const excludeIds: string[] = Array.isArray(campaign.exclude_campaign_ids) ? campaign.exclude_campaign_ids : [];
-  if (excludeIds.length > 0) {
-    const { data: ownCampaigns, error: ownErr } = await supabaseAdmin
-      .from('campaigns').select('id').eq('tenant_id', tenantId).in('id', excludeIds);
-    const validIds = (ownCampaigns ?? []).map((c: any) => c.id);
-    const prev = ownErr
-      ? { error: ownErr.message }
-      : validIds.length === 0
-      ? { rows: [] }
-      : await fetchAllPages<{ contact_id: string }>((from, to) => supabaseAdmin
-          .from('campaign_recipients').select('contact_id').in('campaign_id', validIds)
-          .order('id', { ascending: true }).range(from, to));
-    if ('error' in prev) {
-      await pauseForRetry(campaignId, tenantId);
-      return { error: `Error leyendo las campañas a excluir: ${prev.error}`, status: 500 };
-    }
-    const alreadySent = new Set(prev.rows.map((r) => r.contact_id));
-    contacts = contacts.filter((c: any) => !alreadySent.has(c.id));
-  }
-
-  // Orden estable (por id) para que el slice de send_limit y la reanudación sean
-  // deterministas entre llamadas: el `.in()` y los joins no garantizan orden.
-  contacts.sort((a: any, b: any) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-
-  // send_limit acota el universo TOTAL de la campaña (estable entre llamadas de resume).
-  const sendLimit = campaign.send_limit ? Number(campaign.send_limit) : null;
-  if (sendLimit) contacts = contacts.slice(0, sendLimit);
+  const { senderNumberIds } = audience;
+  let contacts: any[] = audience.contacts;
   const totalTarget = contacts.length;
 
   // Universo objetivo persistido (supabase-campaign-target-total.sql): es el
@@ -462,14 +545,12 @@ export async function runCampaignBatch(
   // no se puede leer el progreso, se pausa y lo retoma el cron.
   let attemptedBefore = 0;
   {
-    const prevDone = await fetchAllPages<{ contact_id: string }>((from, to) => supabaseAdmin
-      .from('campaign_recipients').select('contact_id').eq('campaign_id', campaignId)
-      .order('id', { ascending: true }).range(from, to));
+    const prevDone = await loadAttempted(campaignId);
     if ('error' in prevDone) {
       await pauseForRetry(campaignId, tenantId);
       return { error: `Error leyendo el progreso de la campaña: ${prevDone.error}`, status: 500 };
     }
-    const attempted = new Set(prevDone.rows.map((r) => r.contact_id));
+    const attempted = prevDone.ids;
     attemptedBefore = attempted.size;
     contacts = contacts.filter((c: any) => !attempted.has(c.id));
   }

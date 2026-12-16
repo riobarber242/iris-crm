@@ -180,6 +180,8 @@ const FILTERS = [
 
 // 2) ALCANCE: por línea. 'lineas' es el default y el comportamiento histórico.
 const SCOPES = [
+  { value: 'solo_lineas', label: 'Solo contactos de esta línea',
+    hint: 'Únicamente los contactos asignados a la(s) línea(s) elegida(s) en el paso 1. Quedan afuera los sueltos y los de otras líneas.' },
   { value: 'lineas', label: 'Líneas emisoras + contactos sin línea',
     hint: 'Los contactos de la(s) línea(s) elegida(s) en el paso 1, más los que nunca hablaron con ninguna línea.' },
   { value: 'suelto', label: 'Solo contactos sin línea',
@@ -189,6 +191,72 @@ const SCOPES = [
 ] as const;
 
 type Scope = typeof SCOPES[number]['value'];
+
+function isScope(x: unknown): x is Scope {
+  return SCOPES.some((s) => s.value === x);
+}
+
+// Respuesta de POST /api/campaigns/audience: cantidad exacta de destinatarios.
+interface Audience {
+  total: number;
+  matched: number;
+  byLine: { id: string | null; count: number }[];
+  alreadySent: number;
+  optedOut: number;
+  yaContactados: number;
+  porLimite: number;
+  fueraDeLinea: number;
+  outside: { sueltos: number; otrasLineas: number } | null;
+}
+
+const num = (n: number) => n.toLocaleString('es-AR');
+const contactos = (n: number) => `${num(n)} contacto${n !== 1 ? 's' : ''}`;
+
+// Recuadro "Le va a llegar a N contactos", con el porqué de los que no entran.
+function AudienceBox({ audience, error, onRetry, lineName }: {
+  audience: Audience | null; error: boolean; onRetry: () => void; lineName: (id: string) => string;
+}) {
+  const ok = !!audience && audience.total > 0;
+  const box: React.CSSProperties = {
+    borderRadius: '14px', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: '6px',
+    border: `2px solid ${error ? '#f0a0a0' : !audience ? '#e0e0e0' : ok ? '#1a7a3a' : '#f0a020'}`,
+    background: error ? '#fff5f5' : !audience ? '#FAFAFA' : ok ? '#f0fff4' : '#fffbe6',
+  };
+  if (error) return (
+    <div style={box}>
+      <p style={{ fontSize: '14px', fontWeight: 700, color: '#c0392b', margin: 0 }}>No se pudo calcular a cuántos contactos les llega.</p>
+      <button type="button" onClick={onRetry} style={{ alignSelf: 'flex-start', background: '#fff', border: '1px solid #ddd', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}>Reintentar</button>
+    </div>
+  );
+  if (!audience) return <div style={box}><p style={{ fontSize: '14px', fontWeight: 700, color: '#888', margin: 0 }}>Calculando a cuántos contactos les llega…</p></div>;
+
+  const a = audience;
+  const adentro = a.byLine.map((l) => `${num(l.count)} ${l.id ? `de ${lineName(l.id)}` : 'sin línea'}`);
+  const menos = [
+    a.optedOut > 0      && `${num(a.optedOut)} excluido${a.optedOut !== 1 ? 's' : ''} por "No molestar"`,
+    a.yaContactados > 0 && `${num(a.yaContactados)} ya contactado${a.yaContactados !== 1 ? 's' : ''} en campañas anteriores`,
+    a.porLimite > 0     && `${num(a.porLimite)} afuera por el límite de contactos`,
+    a.alreadySent > 0   && `${num(a.alreadySent)} ya enviado${a.alreadySent !== 1 ? 's' : ''} en esta campaña`,
+    a.fueraDeLinea > 0  && `${num(a.fueraDeLinea)} elegido${a.fueraDeLinea !== 1 ? 's' : ''} que no ${a.fueraDeLinea !== 1 ? 'son' : 'es'} de la línea`,
+  ].filter(Boolean) as string[];
+  const afuera = a.outside ? [
+    a.outside.sueltos > 0     && `${num(a.outside.sueltos)} suelto${a.outside.sueltos !== 1 ? 's' : ''}`,
+    a.outside.otrasLineas > 0 && `${num(a.outside.otrasLineas)} de otras líneas`,
+  ].filter(Boolean) as string[] : [];
+  return (
+    <div style={box} data-testid="audience-box">
+      <p style={{ fontSize: '20px', fontWeight: 900, color: ok ? '#1a7a3a' : '#7a5c00', margin: 0 }}>
+        {ok ? `Le va a llegar a ${contactos(a.total)}` : 'No le llega a ningún contacto'}
+      </p>
+      {(adentro.length > 0 || menos.length > 0) && (
+        <p style={{ fontSize: '13px', color: '#333', margin: 0, lineHeight: 1.5 }}>{[...adentro, ...menos].join(' · ')}</p>
+      )}
+      {afuera.length > 0 && (
+        <p style={{ fontSize: '12px', color: '#777', margin: 0, lineHeight: 1.5 }}>Quedan afuera de la base: {afuera.join(' · ')}</p>
+      )}
+    </div>
+  );
+}
 
 // 'inactivo_dias' es un sentinel de UI: el filtro real es inactivo_Xd.
 function effectiveFilter(f: string, days: number): string {
@@ -201,6 +269,8 @@ function effectiveFilter(f: string, days: number): string {
 function scopeParams(scope: Scope, senderIds: string[]): string {
   if (scope === 'libre')  return '&scope=libre';
   if (scope === 'suelto') return '&scope=suelto';
+  // Estricto: sin líneas el backend devuelve 0 (nunca toda la base).
+  if (scope === 'solo_lineas') return `&scope=solo_lineas&numbers=${senderIds.join(',')}`;
   if (senderIds.length === 0) return '';   // emisor habitual: sin recorte por línea
   return `&scope=lineas&numbers=${senderIds.join(',')}`;
 }
@@ -321,6 +391,14 @@ export default function CampanasClient() {
   const [inactiveDays, setInactiveDays] = useState(30);
   // Alcance por línea, independiente de la categoría de arriba.
   const [scope,        setScope]        = useState<Scope>('lineas');
+  // Cantidad exacta de destinatarios, con la misma regla que el envío. `key` es la
+  // selección a la que corresponde: si ya no coincide, no se muestra ni se usa.
+  const [audienceState, setAudienceState] = useState<{ key: string; data: Audience | null; error: boolean } | null>(null);
+  const [audienceRetry, setAudienceRetry] = useState(0);
+  // Con qué abre una campaña nueva: alcance por defecto de la cuenta + sus líneas.
+  const defaultsRef = useRef<Promise<{ scope: Scope | null; lines: WaLine[] }> | null>(null);
+  const wizardSeqRef = useRef(0);   // descarta defaults que llegan tras cerrar/editar
+  const [defaultsLoading, setDefaultsLoading] = useState(false);
   // ── Paso 1: línea EMISORA ───────────────────────────────────────────────────
   // Desde qué número sale la campaña, independiente de a qué línea estaba
   // asignado cada contacto.
@@ -449,6 +527,18 @@ export default function CampanasClient() {
     } catch {}
   }
 
+  // Líneas + alcance por defecto de la cuenta (una fila en settings; sin fila es
+  // 'lineas', como siempre). scope null = no se pudo leer.
+  async function loadDefaults(): Promise<{ scope: Scope | null; lines: WaLine[] }> {
+    const [ls, sc] = await Promise.all([
+      fetch('/api/whatsapp-numbers').then((r) => (r.ok ? r.json() : [])).catch(() => []),
+      fetch('/api/campaigns/audience', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ]);
+    const list: WaLine[] = Array.isArray(ls) ? ls : [];
+    setLines(list);
+    return { scope: isScope(sc?.defaultScope) ? sc.defaultScope : null, lines: list };
+  }
+
   // Lee el límite REAL de Meta para el tenant (1 llamada a la Graph API) + uso ya
   // consumido en 24h. Se usa en el paso Confirmar para proponer el techo por defecto.
   async function fetchMetaLimit() {
@@ -463,10 +553,7 @@ export default function CampanasClient() {
   useEffect(() => {
     fetchCampaigns();
     fetchMetaLimit();   // límite real de Meta + tier para el dashboard fijo (1 llamada a la Graph API)
-    fetch('/api/whatsapp-numbers')
-      .then((r) => (r.ok ? r.json() : []))
-      .then((d) => setLines(Array.isArray(d) ? d : []))
-      .catch(() => {});
+    defaultsRef.current = loadDefaults();
     const t = setInterval(fetchCampaigns, 10_000);
     return () => clearInterval(t);
   }, []);
@@ -608,6 +695,7 @@ export default function CampanasClient() {
     // Marca a los "no molestar" (se muestran en gris y no se pueden tildar).
     params.set('markOptouts', 'true');
     if (sc === 'libre' || sc === 'suelto') params.set('scope', sc);
+    else if (sc === 'solo_lineas') { params.set('scope', sc); params.set('numbers', lineIds.join(',')); }
     else if (lineIds.length > 0) { params.set('scope', 'lineas'); params.set('numbers', lineIds.join(',')); }
     try {
       const res = await fetch(`/api/contacts?${params.toString()}`);
@@ -724,6 +812,7 @@ export default function CampanasClient() {
   }
 
   function resetWizard() {
+    wizardSeqRef.current++; setDefaultsLoading(false); setAudienceState(null);
     setStep(1); setName('');
     setTemplateName(''); setTemplateLang('es'); setTemplateBody(''); setTemplateButtons([]); setTemplateVars([]);
     setFilter('todos'); setInactiveDays(30); setRecipientCount(null); setScope('lineas');
@@ -746,8 +835,30 @@ export default function CampanasClient() {
 
   function openWizard() {
     resetWizard(); setShowWizard(true); setLaunchResult(null); setLaunchQueued(null);
-    fetchRecipientCount('todos', [], 'lineas');
     fetchMetaLimit();
+    applyDefaults();
+  }
+
+  // Campaña nueva: aplica el alcance por defecto de la cuenta. Con "Solo contactos
+  // de esta línea" además deja elegida la línea default. Si no se pudo leer la
+  // configuración se abre con el alcance ESTRICTO: ante la duda, el que menos manda.
+  async function applyDefaults() {
+    const seq = wizardSeqRef.current;
+    setDefaultsLoading(true);
+    let d = await (defaultsRef.current ??= loadDefaults());
+    if (d.scope === null) d = await (defaultsRef.current = loadDefaults());
+    if (seq !== wizardSeqRef.current) return;   // lo cerraron o abrieron una edición
+    const sc: Scope = d.scope ?? 'solo_lineas';
+    let ids: string[] = [];
+    if (sc === 'solo_lineas') {
+      const usables = d.lines.filter((l) => l.active && !!l.waba_id);
+      const linea = usables.find((l) => l.is_default) ?? (usables.length === 1 ? usables[0] : null);
+      if (linea) ids = [linea.id];
+      setSenderMode('elegidas'); setSenderLineIds(ids);
+    }
+    setScope(sc);
+    setDefaultsLoading(false);
+    fetchRecipientCount('todos', ids, sc);
   }
   function closeWizard() { resetWizard(); setShowWizard(false); }
 
@@ -807,7 +918,7 @@ export default function CampanasClient() {
     setAvisoConversion(
       emisoraDescartada
         ? 'La línea que usaba esta campaña ya no está disponible (inactiva o sin WABA). Elegí desde qué línea la relanzás.'
-        : eraLegacy
+        : eraLegacy && c.target_scope !== 'solo_lineas'
           ? 'Esta campaña usaba el filtro por línea anterior. Al relanzarla pasa al modo nuevo: además de los contactos de esa línea se suman los que no tienen línea asignada. Revisá el total en el paso Destinatarios.'
           : '',
     );
@@ -831,7 +942,7 @@ export default function CampanasClient() {
     // Alcance guardado. Compat: en la versión anterior vivía dentro de
     // target_filter, así que una campaña de esa ventana se precarga bien.
     const scopeGuardado: Scope =
-      c.target_scope === 'suelto' || c.target_scope === 'libre' || c.target_scope === 'lineas'
+      isScope(c.target_scope)
         ? c.target_scope
         : (c.target_filter === 'suelto' || c.target_filter === 'libre' ? c.target_filter : 'lineas');
     setScope(scopeGuardado);
@@ -877,6 +988,7 @@ export default function CampanasClient() {
   // el propio paso y, al confirmar, impide lanzar una campaña a medio armar.
   function stepBlocker(s: number): string {
     if (s === 1) {
+      if (defaultsLoading) return 'Cargando la configuración de la cuenta…';
       // Modo habitual: no depende de que las líneas tengan WABA cargada (es el
       // camino que reproduce el comportamiento anterior). PERO con dos WABAs en
       // juego no se puede: cada contacto saldría por su línea y no hay una
@@ -897,13 +1009,62 @@ export default function CampanasClient() {
       if (!templateName.trim()) return 'Elegí una plantilla.';
       return '';
     }
-    if (s === 3) return targetMode === 'individual' && selectedIds.length === 0 ? 'Elegí al menos un contacto.' : '';
+    if (s === 3) {
+      if (scope === 'solo_lineas' && senderIds.length === 0) {
+        return 'Con "Solo contactos de esta línea" tenés que elegir la línea emisora en el paso 1 (o cambiar el alcance).';
+      }
+      return targetMode === 'individual' && selectedIds.length === 0 ? 'Elegí al menos un contacto.' : '';
+    }
     if (s === 4) {
       const lo = Number(intervalMin), hi = Number(intervalMax);
       return (!isNaN(lo) && !isNaN(hi) && lo >= 0 && hi >= lo) ? '' : 'El intervalo mínimo no puede ser mayor que el máximo.';
     }
     return '';
   }
+
+  // ── Cantidad exacta de destinatarios ────────────────────────────────────────
+  // Se pide al Confirmar (siempre) y ya en Destinatarios con el alcance estricto.
+  const audienceSpec = {
+    campaignId:           editingId,
+    target_filter:        targetMode === 'individual' ? 'seleccion' : effectiveFilter(filter, inactiveDays),
+    target_scope:         targetMode === 'individual' && scope !== 'solo_lineas' ? null : scope,
+    sender_number_ids:    senderIds,
+    recipient_ids:        targetMode === 'individual' ? selectedIds : [],
+    send_limit:           targetMode === 'individual' ? null : (sendLimit ? Number(sendLimit) : null),
+    exclude_campaign_ids: targetMode === 'individual' ? [] : (excludePrevious ? excludeCampaignIds : []),
+  };
+  const audienceKey    = JSON.stringify(audienceSpec);
+  const audienceActive = showWizard && !defaultsLoading && stepBlocker(3) === ''
+    && (step === LAST_STEP || (step === 3 && scope === 'solo_lineas'));
+  const audienceNow    = audienceState?.key === audienceKey ? audienceState : null;
+  const audience       = audienceNow?.data ?? null;
+
+  useEffect(() => {
+    if (!audienceActive) return;
+    let vigente = true;
+    setAudienceState(null);
+    const t = setTimeout(async () => {
+      let data: Audience | null = null;
+      try {
+        const res = await fetch('/api/campaigns/audience', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: audienceKey,
+        });
+        if (res.ok) data = await res.json();
+      } catch {}
+      if (vigente) setAudienceState({ key: audienceKey, data, error: !data });
+    }, 250);
+    return () => { vigente = false; clearTimeout(t); };
+  }, [audienceActive, audienceKey, audienceRetry]);
+
+  const audienceBox = (
+    <AudienceBox
+      audience={audience}
+      error={!!audienceNow?.error}
+      onRetry={() => setAudienceRetry((n) => n + 1)}
+      lineName={(id) => lines.find((l) => l.id === id)?.label ?? 'otra línea'}
+    />
+  );
+  const canLaunch = !launching && !!audience && audience.total > 0;
 
   function canAdvance(): boolean { return stepBlocker(step) === ''; }
 
@@ -921,6 +1082,8 @@ export default function CampanasClient() {
       const blocker = stepBlocker(s);
       if (blocker) { setStep(s); setError(blocker); return; }
     }
+    // Nunca se lanza sin saber (y haber mostrado) a cuántos les llega.
+    if (!audience || audience.total === 0) return;
 
     setLaunching(true); setError(''); setLaunchProgress('');
     try {
@@ -941,8 +1104,9 @@ export default function CampanasClient() {
       const createBody = {
         name: name.trim(),
         target_filter: isIndividual ? 'seleccion' : effectiveFilter(filter, inactiveDays),
-        // Alcance por línea, independiente de la categoría de arriba.
-        target_scope: isIndividual ? null : scope,
+        // Alcance por línea, independiente de la categoría de arriba. En individual
+        // solo viaja el estricto: el envío descarta a quien no sea de la línea.
+        target_scope: isIndividual && scope !== 'solo_lineas' ? null : scope,
         type: 'template_meta',
         template_name: templateName.trim(),
         template_language: templateLang.trim() || 'es',
@@ -1475,7 +1639,7 @@ export default function CampanasClient() {
                     {scope === 'lineas' && senderIds.length === 0 && ' Como la campaña sale por la línea habitual de cada contacto, no hay recorte.'}
                   </p>
 
-                  {(countLoading || recipientCount !== null) && (
+                  {scope !== 'solo_lineas' && (countLoading || recipientCount !== null) && (
                     <p style={{ fontSize: '12px', color: '#555', margin: '4px 0 0 0', fontWeight: 600 }}>
                       {countLoading ? 'Contando…' : `~${recipientCount} contacto${recipientCount !== 1 ? 's' : ''}`}
                       {filter === 'inactivo_dias' && !countLoading && <span style={{ color: '#888', fontWeight: 400 }}> (estimado — el filtro exacto aplica al enviar)</span>}
@@ -1521,6 +1685,26 @@ export default function CampanasClient() {
                     </div>
                   )}
                 </div>
+              )}
+
+              {scope === 'solo_lineas' && (stepBlocker(3) ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-start' }}>
+                  <p style={{ fontSize: '12px', color: '#c0392b', fontWeight: 600, margin: 0, lineHeight: 1.5 }}>{stepBlocker(3)}</p>
+                  {senderIds.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => { handleSenderModeChange('elegidas'); setStep(1); }}
+                      style={{ background: '#fff', border: '1px solid #ddd', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Elegir línea
+                    </button>
+                  )}
+                </div>
+              ) : audienceBox)}
+              {scope === 'solo_lineas' && targetMode === 'individual' && senderIds.length > 0 && (
+                <p style={{ fontSize: '11px', color: '#888', margin: 0, lineHeight: 1.5 }}>
+                  Se muestran solo los contactos de {senderIds.map((id) => lines.find((l) => l.id === id)?.label ?? id).join(' · ')}. Para elegir a otros, cambiá el Alcance en &quot;Por categoría&quot;.
+                </p>
               )}
 
               {/* ── Modo individual: buscador + lista con checkboxes ── */}
@@ -1674,6 +1858,7 @@ export default function CampanasClient() {
           {step === 5 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <p style={{ fontSize: '15px', fontWeight: 800, color: '#000', margin: 0 }}>Revisá antes de lanzar</p>
+              {audienceBox}
               <div style={{ background: '#F8F8F8', borderRadius: '12px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px', color: '#333' }}>
                 <div><strong>Nombre:</strong> {name}</div>
                 <div><strong>Plantilla:</strong> <code>{templateName}</code> · {templateLang}</div>
@@ -1686,15 +1871,15 @@ export default function CampanasClient() {
                 {templateVars.length > 0 && <div><strong>Variables:</strong> {templateVars.map((v, i) => `{{${i + 1}}}=${v || '—'}`).join(', ')}</div>}
                 <div><strong>Destinatarios:</strong> {targetMode === 'individual'
                   ? `${selectedIds.length} contacto${selectedIds.length !== 1 ? 's' : ''} seleccionado${selectedIds.length !== 1 ? 's' : ''}`
-                  : `${filterLabel(effectiveFilter(filter, inactiveDays))}${recipientCount !== null ? ` (~${recipientCount})` : ''}`}</div>
-                {targetMode === 'category' && (
+                  : filterLabel(effectiveFilter(filter, inactiveDays))}</div>
+                {(targetMode === 'category' || scope === 'solo_lineas') && (
                   <div><strong>Alcance:</strong> {SCOPES.find((s) => s.value === scope)?.label}</div>
                 )}
-                {targetMode === 'category' && optoutExcluded != null && (
+                {targetMode === 'category' && audience && (
                   <div>
                     <strong>No molestar:</strong>{' '}
-                    {optoutExcluded > 0
-                      ? `${optoutExcluded} excluido${optoutExcluded !== 1 ? 's' : ''} (ya descontados; siempre activo)`
+                    {audience.optedOut > 0
+                      ? `${num(audience.optedOut)} excluido${audience.optedOut !== 1 ? 's' : ''} (ya descontados; siempre activo)`
                       : 'nadie de esta audiencia (siempre activo)'}
                   </div>
                 )}
@@ -1725,7 +1910,7 @@ export default function CampanasClient() {
                     Activalo para subir el volumen de a poco (calentar el número): cada semana calendario (lun–dom) con su propio límite diario. Sin activar, se usa solo el techo de Meta de abajo.
                   </p>
                 ) : (() => {
-                  const total  = targetMode === 'individual' ? selectedIds.length : (recipientCount ?? 0);
+                  const total  = audience?.total ?? 0;
                   const anchor = mondayOf(new Date());
                   const today  = atMidnight(new Date());
                   const last   = rampWeeks[rampWeeks.length - 1];
@@ -1886,8 +2071,9 @@ export default function CampanasClient() {
                 Siguiente →
               </button>
             ) : (
-              <button type="button" onClick={launch} disabled={launching} style={{ background: launching ? '#e0e0e0' : '#C8FF00', color: '#000', fontWeight: 800, fontSize: '14px', border: 'none', borderRadius: '10px', padding: '10px 22px', cursor: launching ? 'not-allowed' : 'pointer', opacity: launching ? 0.6 : 1 }}>
-                {launching ? (launchProgress || (editingId ? 'Relanzando…' : 'Lanzando…')) : (editingId ? '🔁 Relanzar campaña' : '🚀 Lanzar campaña')}
+              <button type="button" onClick={launch} disabled={!canLaunch} style={{ background: !canLaunch ? '#e0e0e0' : '#C8FF00', color: canLaunch || launching ? '#000' : '#999', fontWeight: 800, fontSize: '14px', border: 'none', borderRadius: '10px', padding: '10px 22px', cursor: canLaunch ? 'pointer' : 'not-allowed', opacity: launching ? 0.6 : 1 }}>
+                {launching ? (launchProgress || (editingId ? 'Relanzando…' : 'Lanzando…'))
+                  : `${editingId ? '🔁 Relanzar' : '🚀 Lanzar'}${audience ? ` a ${contactos(audience.total)}` : ' campaña'}`}
               </button>
             )}
           </div>

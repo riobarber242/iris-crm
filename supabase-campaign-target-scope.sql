@@ -16,6 +16,8 @@
 --              anteriores a esta columna.
 --   'suelto' → SOLO los contactos sin línea asignada.
 --   'libre'  → todos los contactos del tenant, sin mirar líneas.
+--   'solo_lineas' → ÚNICAMENTE los asignados a las líneas emisoras (12/2026, sin
+--              migración: la columna es texto sin CHECK). Sin líneas = nadie.
 --
 -- null = 'lineas'. Por eso la columna es nullable y no hay backfill: todas las
 -- campañas existentes conservan exactamente su comportamiento.

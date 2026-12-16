@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/db';
+import { isTargetScope } from '@/lib/campaigns/send-core';
 import { getSessionAgent } from '@/lib/current-agent';
 import { arMondayOf, startOfArDayISO } from '@/lib/campaigns/send-core';
 import { templateStatus } from '@/lib/template-status';
@@ -25,6 +26,9 @@ function rampCols(schedule: unknown): { ramp_schedule: number[] | null; ramp_anc
   if (clean.length === 0) return { ramp_schedule: null, ramp_anchor: null };
   return { ramp_schedule: clean, ramp_anchor: arMondayOf(new Date()) };
 }
+
+// Alcance "Solo contactos de esta línea": sin línea no hay a quién mandarle.
+const SOLO_LINEAS_SIN_LINEA = 'Con "Solo contactos de esta línea" hay que elegir al menos una línea emisora.';
 
 // Líneas EMISORAS: desde qué número(s) sale la campaña. Elección libre del
 // operador (ya no depende de a qué línea estaba asignado cada contacto), pero
@@ -297,6 +301,7 @@ export async function POST(request: Request) {
 
   const sender = await senderNumberCols(session.tenant_id, sender_number_ids);
   if ('error' in sender) return new NextResponse(sender.error, { status: 400 });
+  if (target_scope === 'solo_lineas' && sender.ids.length === 0) return new NextResponse(SOLO_LINEAS_SIN_LINEA, { status: 400 });
 
   const campaignType = type === 'template_meta' ? 'template_meta' : 'texto_libre';
 
@@ -347,7 +352,7 @@ export async function POST(request: Request) {
     sender_number_ids: sender.ids.length > 0 ? sender.ids : null,
     // Alcance por línea de los destinatarios, independiente de la categoría.
     // Valor desconocido → null = 'lineas' (el default de siempre).
-    target_scope: ['lineas', 'suelto', 'libre'].includes(String(target_scope)) ? String(target_scope) : null,
+    target_scope: isTargetScope(target_scope) ? target_scope : null,
     // Techo diario de Meta elegido en el wizard (absoluto). null = sin tope.
     daily_cap:        daily_cap != null && Number.isFinite(Number(daily_cap)) ? Number(daily_cap) : null,
     // Ventana horaria (minutos AR desde medianoche). Solo mismo día: si no es
@@ -371,6 +376,9 @@ export async function POST(request: Request) {
     // campaña creada así sale sin ninguno de los frenos que eligió el operador.
     // Por eso primero probamos solo sin la columna más nueva, que es la única que
     // puede faltar si la migración de sender_number_ids no se corrió todavía.
+    // Con el alcance estricto no hay reintento: sin target_scope la campaña
+    // quedaría guardada con un alcance MÁS amplio que el elegido.
+    if (target_scope === 'solo_lineas') return new NextResponse(error.message, { status: 500 });
     console.warn('[campaigns] Insert con columnas opcionales falló, reintento sin las columnas nuevas:', error.message);
     const { sender_number_ids: _s, target_scope: _t, ...configSinNuevas } = configRow as Record<string, unknown>;
     const { data: retry1, error: r1 } = await supabaseAdmin
@@ -422,6 +430,7 @@ export async function PUT(request: Request) {
 
   const sender = await senderNumberCols(session.tenant_id, sender_number_ids);
   if ('error' in sender) return new NextResponse(sender.error, { status: 400 });
+  if (target_scope === 'solo_lineas' && sender.ids.length === 0) return new NextResponse(SOLO_LINEAS_SIN_LINEA, { status: 400 });
 
   const campaignType = type === 'template_meta' ? 'template_meta' : 'texto_libre';
   if (campaignType === 'texto_libre' && !message?.trim()) return new NextResponse('Falta mensaje', { status: 400 });
@@ -467,7 +476,7 @@ export async function PUT(request: Request) {
     sender_number_ids: sender.ids.length > 0 ? sender.ids : null,
     // Alcance por línea de los destinatarios, independiente de la categoría.
     // Valor desconocido → null = 'lineas' (el default de siempre).
-    target_scope: ['lineas', 'suelto', 'libre'].includes(String(target_scope)) ? String(target_scope) : null,
+    target_scope: isTargetScope(target_scope) ? target_scope : null,
     daily_cap:        daily_cap != null && Number.isFinite(Number(daily_cap)) ? Number(daily_cap) : null,
     paused_reason:    null,
     paused_at:        null,
@@ -483,6 +492,7 @@ export async function PUT(request: Request) {
 
   // Fallback si alguna columna opcional no existe todavía (mismo criterio que el POST).
   if (error) {
+    if (target_scope === 'solo_lineas') return new NextResponse(error.message, { status: 500 });
     console.warn('[campaigns] Update con columnas opcionales falló, reintento sin ellas:', error.message);
     const { data: retry, error: rErr } = await scope(supabaseAdmin.from('campaigns').update(baseRow)).select('*').single();
     if (rErr) return new NextResponse(rErr.message, { status: 500 });
