@@ -4,6 +4,10 @@ import { useEffect, useState, useCallback, useRef } from 'react';
 import { usePathname } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 import { fetchWithTimeout } from '@/lib/fetchWithTimeout';
+import { useNewVersion } from '@/lib/useNewVersion';
+
+// Si se cierra el aviso de versión nueva, vuelve a aparecer después de este tiempo.
+const UPDATE_SNOOZE_MS = 30 * 60 * 1000;
 
 // Páginas PÚBLICAS (sin login) que se comparten fuera del equipo: la política de
 // privacidad que revisa Meta y las páginas informativas que se le mandan al
@@ -136,6 +140,8 @@ export default function PWARegister() {
   const agentId = agent?.id ?? null;
   const pathname = usePathname();
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+  const newVersion = useNewVersion(!!agentId);
+  const [updateSnoozed, setUpdateSnoozed] = useState(false);
   const [pushPrompt, setPushPrompt] = useState<PushPrompt>(null);
   const [dismissed, setDismissed] = useState(false);
   const [working, setWorking] = useState(false);
@@ -324,10 +330,18 @@ export default function PWARegister() {
     }
   }
 
+  // Con un service worker nuevo esperando, la recarga la dispara 'controllerchange'.
   function applyUpdate() {
-    waitingWorker?.postMessage({ type: 'SKIP_WAITING' });
+    if (!waitingWorker) { window.location.reload(); return; }
+    waitingWorker.postMessage({ type: 'SKIP_WAITING' });
     setWaitingWorker(null);
   }
+
+  useEffect(() => {
+    if (!updateSnoozed) return;
+    const timer = setTimeout(() => setUpdateSnoozed(false), UPDATE_SNOOZE_MS);
+    return () => clearTimeout(timer);
+  }, [updateSnoozed]);
 
   // En las páginas públicas no mostramos NADA de la UI interna (ni el banner de
   // notificaciones ni el de "hay una versión nueva"): las ve gente de afuera.
@@ -335,11 +349,25 @@ export default function PWARegister() {
   const esPublica = RUTAS_PUBLICAS.some((r) => pathname === r || pathname?.startsWith(r + '/'));
 
   const showPush = pushPrompt !== null && !dismissed;
-  if (esPublica || (!waitingWorker && !showPush)) return null;
+  const showUpdate = (!!waitingWorker || newVersion) && !updateSnoozed;
+  if (esPublica || (!showUpdate && !showPush)) return null;
 
   return (
     <>
-    {(waitingWorker || showPush) && (
+    {/* ── Nueva versión disponible. Arriba: abajo taparía el casillero del chat ── */}
+    {showUpdate && (
+      <div style={{
+        position: 'fixed', top: 'calc(env(safe-area-inset-top, 0px) + 14px)', left: '50%', transform: 'translateX(-50%)',
+        zIndex: 9999, width: 'max-content', maxWidth: 'calc(100vw - 32px)',
+      }}>
+        <div style={{ ...bannerStyle, border: '1px solid #C8FF00' }} role="status">
+          <span style={{ fontSize: '14px' }}>Hay una versión nueva, actualizá</span>
+          <button onClick={applyUpdate} style={primaryBtn}>Actualizar</button>
+          <button onClick={() => setUpdateSnoozed(true)} aria-label="Más tarde" title="Más tarde" style={closeBtn}>✕</button>
+        </div>
+      </div>
+    )}
+    {showPush && (
     <div
       style={{
         position: 'fixed', bottom: '16px', left: '50%', transform: 'translateX(-50%)',
@@ -368,14 +396,6 @@ export default function PWARegister() {
             tocá <strong>Compartir</strong> y luego <strong>“Agregar a inicio”</strong>.
           </span>
           <button onClick={() => setDismissed(true)} aria-label="Cerrar" style={closeBtn}>✕</button>
-        </div>
-      )}
-
-      {/* ── Nueva versión disponible ── */}
-      {waitingWorker && (
-        <div style={bannerStyle} role="status">
-          <span style={{ fontSize: '14px' }}>Hay una nueva versión disponible</span>
-          <button onClick={applyUpdate} style={primaryBtn}>Actualizar</button>
         </div>
       )}
     </div>

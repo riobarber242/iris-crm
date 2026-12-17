@@ -297,6 +297,25 @@ export async function sendWhatsAppAudio(to: string, audioUrl: string, tenantId?:
   }
 }
 
+// Documento (PDF, Word, Excel…). Devuelve el wamid, como los demás.
+export async function sendWhatsAppDocument(
+  to: string, doc: { url: string; filename: string; caption: string }, tenantId?: string, numberId?: string | null,
+): Promise<string | null> {
+  const { token, phoneId } = await resolveCreds(tenantId, numberId);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' };
+  const document = { link: doc.url, filename: doc.filename, ...(doc.caption ? { caption: doc.caption } : {}) };
+
+  try {
+    const res = await withTransientRetry(`sendWhatsAppDocument → ${to}`, () =>
+      axios.post(`${BASE_URL}/${phoneId}/messages`, { messaging_product: 'whatsapp', to, type: 'document', document }, { headers }),
+    );
+    return res.data?.messages?.[0]?.id ?? null;
+  } catch (err: any) {
+    logApiError('sendWhatsAppDocument', err);
+    throw err;
+  }
+}
+
 // Crea (registra) una plantilla de mensaje en Meta. Queda en revisión hasta que
 // Meta la aprueba. El `example` se genera con un valor de muestra por cada
 // placeholder {{n}} del cuerpo (requerido por Meta para plantillas con variables).

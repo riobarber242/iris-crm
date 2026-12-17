@@ -18,7 +18,8 @@ const DISCONNECTED = 'La cuenta de Telegram está desconectada del bot. Volvé a
 type Payload =
   | { text: string }
   | { photo: Buffer; mime: string; caption: string }
-  | { voice: Buffer };
+  | { voice: Buffer }
+  | { document: Buffer; filename: string; mime: string; caption: string };
 
 type Target = { tenantId: string; contactId: string; messageId: string };
 
@@ -38,14 +39,14 @@ export async function sendTelegramReply({ payload, ...target }: Target & { paylo
   await markSent(target, key);
 }
 
-// Foto o audio ya subido a Storage: lo guarda en el chat y lo manda. Se guarda ANTES de
+// Foto, audio o documento ya subido a Storage: lo guarda en el chat y lo manda. Se guarda ANTES de
 // enviar: si la base no responde, no sale nada. `unsaved` = no se guardó ni se envió;
 // `failure` = quedó en el chat como no entregado.
 //
 // La señal a los navegadores sale al terminar: si saliera al guardar, quien la manda
 // vería dos burbujas (la propia y la guardada) mientras Telegram recibe el archivo.
 export async function sendTelegramMedia(opts: {
-  session: SessionPayload; contactId: string; type: 'image' | 'audio'; content: Record<string, any>; payload: Payload;
+  session: SessionPayload; contactId: string; type: 'image' | 'audio' | 'document'; content: Record<string, any>; payload: Payload;
 }): Promise<{ saved?: any; unsaved?: string; failure?: string }> {
   const { session, contactId, type, content, payload } = opts;
   const { data: row, error } = await insertMessage({
@@ -75,7 +76,13 @@ function toRequest(payload: Payload): { method: string; params: Record<string, u
   if ('voice' in payload) {
     return { method: 'sendVoice', params: {}, upload: { field: 'voice', data: payload.voice, name: 'audio.ogg', mime: 'audio/ogg' } };
   }
-  if (payload.caption.length > MAX_CAPTION) throw new Error(`Telegram acepta hasta ${MAX_CAPTION} caracteres junto a una foto. Mandá el texto aparte.`);
+  if (payload.caption.length > MAX_CAPTION) throw new Error(`Telegram acepta hasta ${MAX_CAPTION} caracteres junto a una foto o un archivo. Mandá el texto aparte.`);
+  if ('document' in payload) {
+    return {
+      method: 'sendDocument', params: payload.caption ? { caption: payload.caption } : {},
+      upload: { field: 'document', data: payload.document, name: payload.filename, mime: payload.mime },
+    };
+  }
   return {
     method: 'sendPhoto', params: payload.caption ? { caption: payload.caption } : {},
     upload: { field: 'photo', data: payload.photo, name: 'foto', mime: payload.mime },

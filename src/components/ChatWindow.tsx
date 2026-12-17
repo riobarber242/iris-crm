@@ -10,6 +10,7 @@ import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { fetchWithTimeout } from '@/lib/fetchWithTimeout';
+import { fileProblem, fileType, WHATSAPP_FILE_ACCEPT } from '@/lib/chat-files';
 import { useAuth } from '@/components/AuthProvider';
 import { Avatar } from '@/components/ProfileCard';
 import { searchEmojisEs } from '@/lib/emoji-es';
@@ -104,13 +105,13 @@ interface ComposerProps {
   disabled: boolean;   // loading || cooldown → botón deshabilitado / con estado
   loading: boolean;
   cooldown: boolean;
-  hasImage: boolean;   // hay imagen adjunta → habilita enviar aunque el caption esté vacío
+  hasAttachment: boolean; // hay imagen o archivo adjunto → habilita enviar aunque el caption esté vacío
   onSend: () => void;  // Enter → delega en handleSend del padre (el submit lo hace el form)
   onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onStartRecording: () => void;
 }
 const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { disabled, loading, cooldown, hasImage, onSend, onPaste, onStartRecording }, ref,
+  { disabled, loading, cooldown, hasAttachment, onSend, onPaste, onStartRecording }, ref,
 ) {
   const [text, setText] = useState('');
   const taRef = useRef<HTMLTextAreaElement | null>(null);
@@ -145,7 +146,7 @@ const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
     },
   }), [text]);
 
-  const canSend = !disabled && (!!text.trim() || hasImage);
+  const canSend = !disabled && (!!text.trim() || hasAttachment);
 
   return (
     <>
@@ -157,7 +158,7 @@ const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } }}
         onPaste={onPaste}
         onFocus={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'end' })}
-        placeholder={hasImage ? 'Agregar descripción (opcional)...' : 'Escribí un mensaje... (podés pegar una imagen)'}
+        placeholder={hasAttachment ? 'Agregar descripción (opcional)...' : 'Escribí un mensaje... (podés pegar una imagen)'}
         style={{
           flex: 1, minWidth: 0, resize: 'none', minHeight: '44px', maxHeight: `${TA_MAX_H}px`,
           background: '#F5F5F5', border: 'none', borderRadius: '22px', padding: '11px 16px',
@@ -267,6 +268,40 @@ function parseCampaignEvent(raw: string): { text: string | null; payload?: strin
 // Cuántos mensajes trae el chat de entrada (y en cada poll de 8 s). Lo de más
 // atrás se pide a demanda con "Ver mensajes anteriores".
 const RECENT_WINDOW = 50;
+
+function formatSize(bytes: number) {
+  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// Sube un archivo del chat a Storage y devuelve su ruta. Si falla, tira un Error con el
+// motivo listo para mostrar.
+async function uploadChatFile(file: File, contactId: string): Promise<string> {
+  const offline = 'No se pudo subir el archivo y no se envió. Revisá tu conexión y reintentá.';
+  const res = await fetchWithTimeout('/api/messages/file/upload', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ contactId, filename: file.name, size: file.size }),
+  }).catch(() => { throw new Error(offline); });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.path) throw new Error(data?.error || offline);
+
+  const storage = getSupabaseBrowser()?.storage.from('comprobantes');
+  if (!storage) throw new Error(offline);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('El archivo tardó demasiado en subir y no se envió. Probá con mejor conexión.')), 180_000);
+  });
+  try {
+    const { error } = await Promise.race([
+      storage.uploadToSignedUrl(data.path, data.token, new Blob([file], { type: data.mime })),
+      timeout,
+    ]);
+    if (error) { console.warn('[chat] Falló la subida del archivo:', error.message); throw new Error(offline); }
+  } finally {
+    clearTimeout(timer);
+  }
+  return data.path;
+}
 
 function formatSeconds(s: number) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -852,6 +887,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
   // Audio recording state
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [attachedFile, setAttachedFile] = useState<File | null>(null); // "Adjuntar archivo"
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [showEmoji, setShowEmoji] = useState(false);
@@ -876,6 +912,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
   const qrPanelRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<ComposerHandle | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -1256,6 +1293,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
   // enviar con vista previa. Revoca el preview anterior para no filtrar URLs.
   function acceptImageFile(file: File) {
     clearAudio();
+    setAttachedFile(null);
     setImageFile(file);
     setImagePreview((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -1268,6 +1306,19 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
     if (!file) return;
     acceptImageFile(file);
     e.target.value = '';
+  }
+
+  // "Adjuntar archivo": PDF, Word, Excel… Una foto elegida por acá sale como foto.
+  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0] ?? null;
+    e.target.value = '';
+    if (!file) return;
+    if (/^image\/(jpeg|png)$/.test(file.type)) return acceptImageFile(file);
+    const problem = fileProblem(file.name, file.size, isTelegram);
+    setSendError(problem);
+    if (problem) return;
+    clearAudio(); clearImage();
+    setAttachedFile(file);
   }
 
   // Pegar (Ctrl+V) una imagen del portapapeles en el chat: muestra la vista
@@ -1362,6 +1413,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
     if (loading || cooldown) return;
     if (audioBlob) return handleSendAudio();
     if (imageFile) return handleSendImage();
+    if (attachedFile) return handleSendFile();
     return handleSendText();
   }
 
@@ -1525,6 +1577,54 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
       setMessages((m) => m.map((msg) => msg === temp ? { ...msg, status: 'failed' } : msg));
     }
     if (preview) URL.revokeObjectURL(preview);
+    setLoading(false);
+    setTimeout(() => setCooldown(false), 2000);
+  }
+
+  // El archivo va directo del navegador a Storage (Vercel corta en 4,5 MB) y después se
+  // le pide al servidor que lo mande. Si la subida falla no salió nada: el archivo y el
+  // texto vuelven al casillero para reintentar.
+  async function handleSendFile() {
+    const file = attachedFile;
+    if (!file) return;
+    const caption = (composerRef.current?.getText() ?? '').trim();
+    setAttachedFile(null); composerRef.current?.clear();
+    setLoading(true); setCooldown(true); setSendError(null);
+    const preview = URL.createObjectURL(file);
+    const temp: Message = {
+      role: 'human', status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url,
+      content: JSON.stringify({ _type: 'document', url: preview, filename: file.name, mime: fileType(file.name).mime, caption }),
+    };
+    setMessages((m) => [...m, temp]);
+
+    let path: string | null = null;
+    try {
+      path = await uploadChatFile(file, contactId);
+    } catch (err) {
+      setSendError((err as Error).message);
+      setMessages((m) => m.filter((msg) => msg !== temp));
+      setAttachedFile(file); composerRef.current?.setText(caption);
+    }
+
+    if (path) {
+      try {
+        const res = await fetchWithTimeout('/api/messages/file', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ contactId, path, filename: file.name, caption }),
+        }, 60000);
+        const data = await res.json().catch(() => null);
+        const saved = res.ok ? data : null;
+        if (!saved || saved.status === 'failed') {
+          setSendError(data?.error || `No se pudo confirmar el envío del archivo (error ${res.status}). Fijate si aparece en el chat antes de reintentar.`);
+        }
+        setMessages((m) => reconcileSent(m, temp, saved));
+      } catch {
+        setSendError('Se cortó la conexión y no se sabe si el archivo salió. Fijate si aparece en el chat antes de reintentar.');
+        setMessages((m) => m.map((msg) => msg === temp ? { ...msg, status: 'failed' } : msg));
+      }
+    }
+    URL.revokeObjectURL(preview);
     setLoading(false);
     setTimeout(() => setCooldown(false), 2000);
   }
@@ -1816,7 +1916,14 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
               style={actionItem}
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar imagen</button>
+            ><span style={{ fontSize: '18px' }}>🖼️</span> Adjuntar imagen</button>
+            <button
+              type="button"
+              onClick={() => { setShowActions(false); fileInputRef.current?.click(); }}
+              style={actionItem}
+              onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
+              onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
+            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar archivo</button>
             {/* Crear usuario casino: mismo gate que el botón de ContactHeader
                 (casino activo + el contacto aún no tiene usuario). */}
             {casinoDepositEnabled && !casinoUser && (
@@ -1853,7 +1960,17 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
           </div>
         )}
 
+        {attachedFile && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: '#F5F5F5', borderRadius: '14px', padding: '10px 14px', marginBottom: '10px' }}>
+            <span style={{ fontSize: '24px', lineHeight: 1 }}>📄</span>
+            <p style={{ fontSize: '13px', color: '#555', margin: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{attachedFile.name}</p>
+            <span style={{ fontSize: '12px', color: '#999', flexShrink: 0 }}>{formatSize(attachedFile.size)}</span>
+            <button type="button" onClick={() => setAttachedFile(null)} aria-label="Quitar archivo" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#999', fontSize: '20px', lineHeight: 1, padding: '4px' }}>×</button>
+          </div>
+        )}
+
         {/* Hidden file inputs */}
+        <input ref={fileInputRef} type="file" accept={isTelegram ? undefined : `${WHATSAPP_FILE_ACCEPT},image/jpeg,image/png`} style={{ display: 'none' }} onChange={handleFileChange} />
         <input ref={imageInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageFileChange} />
         <input ref={audioInputRef} type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleAudioFileChange} />
 
@@ -1918,7 +2035,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
                 disabled={loading || cooldown}
                 loading={loading}
                 cooldown={cooldown}
-                hasImage={!!imageFile}
+                hasAttachment={!!imageFile || !!attachedFile}
                 onSend={() => handleSend()}
                 onPaste={handlePasteImage}
                 onStartRecording={startRecording}

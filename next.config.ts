@@ -2,6 +2,9 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Versión que queda fija en cada pestaña. Mismo formato que /api/health: si difieren,
+  // hubo un deploy y se ofrece actualizar (ver src/lib/useNewVersion.ts).
+  env: { NEXT_PUBLIC_APP_VERSION: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? 'dev' },
   // ffmpeg-static resuelve su binario con __dirname. Si webpack lo bundlea,
   // __dirname apunta a .next/server/... y el binario no se encuentra. Lo
   // mantenemos externo (require desde node_modules) para que __dirname sea
