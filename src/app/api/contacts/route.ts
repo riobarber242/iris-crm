@@ -73,7 +73,8 @@ export async function GET(request: Request) {
     const buildAudience: AudienceBuilder = (cols, opts) => {
       let q = supabaseAdmin.from('contacts').select(cols, opts)
         .eq('tenant_id', tid)
-        .neq('blocked', true);
+        .neq('blocked', true)
+        .not('phone', 'is', null); // sin los de Telegram, igual que el envío
       if (status) q = q.eq('status', status);
       return applyScope(q);
     };
@@ -156,6 +157,8 @@ export async function GET(request: Request) {
     query = query.or(`casino_username.ilike.*${search}*,name.ilike.*${search}*,phone.ilike.*${search}*`);
   }
   if (category) query = query.eq('status', category);
+  // Selector del asistente de campañas: los de Telegram (sin teléfono) no se ofrecen.
+  if (url.searchParams.get('includeSinUsuario') === 'true') query = query.not('phone', 'is', null);
   // Alcance por línea (picker del asistente de campañas). Sin ?scope ni ?numbers
   // no cambia nada respecto del comportamiento histórico.
   query = applyScope(query);
@@ -180,6 +183,15 @@ export async function GET(request: Request) {
   if (url.searchParams.get('markOptouts') === 'true' && rows.length > 0) {
     const opted = await optedOutAmong(session.tenant_id, rows.map((r) => r.phone));
     rows = rows.map((r) => ({ ...r, opted_out: opted.has(phoneKey(r.phone)) }));
+  }
+
+  // Los de Telegram no tienen teléfono: se muestran por su nombre de Telegram.
+  const sinTelefono = rows.filter((r) => r.phone === null).map((r) => r.id);
+  if (sinTelefono.length > 0) {
+    const { data: tg } = await supabaseAdmin
+      .from('contacts').select('id, telegram_name').eq('tenant_id', session.tenant_id).in('id', sinTelefono);
+    const nombre = new Map((tg ?? []).map((t: any) => [t.id, t.telegram_name]));
+    rows = rows.map((r) => (r.phone === null ? { ...r, telegram_name: nombre.get(r.id) ?? null } : r));
   }
 
   // El cuerpo sigue siendo el array de siempre (no romper a los que ya lo leen);
@@ -339,6 +351,9 @@ export async function PATCH(request: Request) {
   if (error) {
     if (error.code === '23505') {
       return NextResponse.json({ error: 'Ya existe otro contacto con ese teléfono.' }, { status: 409 });
+    }
+    if (error.code === '23514' && updates.phone) {
+      return NextResponse.json({ error: 'Los contactos de Telegram no llevan teléfono. Anotalo en las notas de la conversación.' }, { status: 400 });
     }
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

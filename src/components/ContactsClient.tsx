@@ -6,11 +6,13 @@ import NewContactModal from '@/components/NewContactModal';
 import EditContactModal, { type EditableContact } from '@/components/EditContactModal';
 import { InfoCategorias } from '@/components/ui/InfoCategorias';
 import { useAuth } from '@/components/AuthProvider';
+import { TelegramIcon } from '@/components/ui/TelegramIcon';
 
 type ContactRow = {
   id:                 string;
   name:               string | null;
-  phone:              string;
+  phone:              string | null; // null = contacto de Telegram
+  telegram_name?:     string | null;
   status:             string;
   casino_username:    string;
   whatsapp_number_id: string | null;
@@ -517,7 +519,7 @@ export default function ContactsClient() {
   }
 
   async function handleDelete(c: ContactRow) {
-    const nombre = c.casino_username || c.phone;
+    const nombre = c.casino_username || c.phone || c.telegram_name;
     if (!confirm(
       `¿Eliminar contacto ${nombre}? Esta acción no se puede deshacer.\n\n` +
       `Se borrará también TODO su historial: mensajes, comprobantes y leads.`,
@@ -850,7 +852,7 @@ export default function ContactsClient() {
           </div>
 
           {contacts.map((c) => {
-            const initial = (c.casino_username || c.phone).charAt(0).toUpperCase();
+            const initial = (c.casino_username || c.phone || c.telegram_name || '?').charAt(0).toUpperCase();
             const sc      = STATUS_COLOR[c.status] ?? STATUS_COLOR.nuevo;
             return (
               <div key={c.id} className="contact-row contact-card">
@@ -881,11 +883,11 @@ export default function ContactsClient() {
                 <p className="c-user" style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#111', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {c.casino_username
                     ? <>🎰 {c.casino_username}</>
-                    : <span style={{ color: '#777' }}>👤 {c.name || c.phone} <span style={{ fontWeight: 600, fontSize: '12px', color: '#aaa' }}>· sin usuario</span></span>}
+                    : <span style={{ color: '#777' }}>👤 {c.name || c.phone || c.telegram_name} <span style={{ fontWeight: 600, fontSize: '12px', color: '#aaa' }}>· sin usuario</span></span>}
                 </p>
 
                 {/* Teléfono */}
-                <p className="c-phone" style={{ margin: 0, fontSize: '13px', color: '#666' }}>{c.phone}</p>
+                <p className="c-phone" style={{ margin: 0, fontSize: '13px', color: '#666' }}>{c.phone ?? <TelegramIcon />}</p>
 
                 {/* Línea de WhatsApp */}
                 {(() => {

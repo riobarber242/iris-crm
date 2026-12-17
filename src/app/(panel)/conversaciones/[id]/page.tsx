@@ -20,6 +20,14 @@ async function fetchContact(id: string) {
   return data;
 }
 
+// Datos de Telegram del contacto. Se piden aparte, y solo si no tiene teléfono, para no
+// tocar la consulta de las conversaciones de WhatsApp.
+async function fetchTelegram(id: string): Promise<{ name: string | null; username: string | null }> {
+  const { data } = await supabaseAdmin
+    .from('contacts').select('telegram_name, telegram_username').eq('id', id).maybeSingle();
+  return { name: data?.telegram_name ?? null, username: data?.telegram_username ?? null };
+}
+
 async function fetchRecargasResumen(contactId: string) {
   const { data } = await supabaseAdmin
     .from('comprobantes')
@@ -93,6 +101,7 @@ export default async function ConversationPage({ params }: any) {
         .eq('key', 'casino_deposit_enabled').eq('tenant_id', session.tenant_id).maybeSingle()
     : { data: null };
   const casinoDepositEnabled = casinoFlag?.value === 'true';
+  const telegram = contact.phone === null ? await fetchTelegram(id) : null;
 
   return (
     <div className="chat-page-fill">
@@ -129,6 +138,7 @@ export default async function ConversationPage({ params }: any) {
         <ContactHeader
           contactId={contact.id}
           phone={contact.phone}
+          telegram={telegram}
           contactName={contact.name ?? null}
           casinoDepositEnabled={casinoDepositEnabled}
           initialCasinoUsername={contact.casino_username}
@@ -147,6 +157,7 @@ export default async function ConversationPage({ params }: any) {
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <ChatWindow
           contactId={contact.id}
+          isTelegram={!!telegram}
           cajaEnabled={cajaEnabled}
           casinoDepositEnabled={casinoDepositEnabled}
           casinoUsername={contact.casino_username}

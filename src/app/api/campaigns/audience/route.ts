@@ -77,7 +77,8 @@ export async function POST(request: Request) {
   let outside: { sueltos: number; otrasLineas: number } | null = null;
   if (scope === 'solo_lineas') {
     const count = () => supabaseAdmin.from('contacts')
-      .select('id', { count: 'exact', head: true }).eq('tenant_id', tid).neq('blocked', true);
+      .select('id', { count: 'exact', head: true }).eq('tenant_id', tid).neq('blocked', true)
+      .not('phone', 'is', null); // sin los de Telegram, igual que el envío
     const conLinea = count().not('whatsapp_number_id', 'is', null);
     const [sueltos, otras] = await Promise.all([
       count().is('whatsapp_number_id', null),

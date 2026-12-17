@@ -38,7 +38,7 @@ export type EditableContact = {
   id: string;
   casino_username: string;
   name?: string | null;
-  phone: string;
+  phone: string | null; // null = contacto de Telegram
   status: string;
 };
 
@@ -55,7 +55,8 @@ export default function EditContactModal({ contact, onClose, onSaved }: {
   const [error,          setError]          = useState<string | null>(null);
 
   const casinoOk = casinoUsername.trim().length > 0;
-  const phoneOk  = phoneDigits(phone).length >= 7;
+  const isTelegram = contact.phone === null;
+  const phoneOk  = isTelegram || phoneDigits(phone).length >= 7;
   const canSave  = casinoOk && phoneOk && !busy;
 
   async function handleSave() {
@@ -69,7 +70,7 @@ export default function EditContactModal({ contact, onClose, onSaved }: {
           id:              contact.id,
           casino_username: casinoUsername.trim(),
           name:            name.trim(),
-          phone,
+          ...(isTelegram ? {} : { phone }),
           status,
         }),
       });
@@ -121,7 +122,7 @@ export default function EditContactModal({ contact, onClose, onSaved }: {
         </div>
 
         {/* Teléfono */}
-        <div>
+        {!isTelegram && <div>
           <p style={label}>Teléfono *</p>
           <input
             value={phone}
@@ -131,7 +132,7 @@ export default function EditContactModal({ contact, onClose, onSaved }: {
             inputMode="tel"
             style={input}
           />
-        </div>
+        </div>}
 
         {/* Estado. El ⓘ explica que la categoría la calcula el sistema solo y que
             un cambio manual se revierte — justo la duda que aparece acá. */}

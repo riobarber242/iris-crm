@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/db';
 import { getSessionAgent } from '@/lib/current-agent';
 import { sendWhatsAppImage } from '@/lib/meta/client';
 import { insertMessage } from '@/lib/messages';
+import { TELEGRAM_ONLY_TEXT } from '@/lib/telegram/send';
 import { makeThumb, thumbPathFor } from '@/lib/thumb-generate';
 
 export async function POST(req: NextRequest) {
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest) {
     if (!contact) {
       return NextResponse.json({ error: 'Contacto no encontrado' }, { status: 404 });
     }
+    if (contact.phone === null) return NextResponse.json({ error: TELEGRAM_ONLY_TEXT }, { status: 409 });
 
     // Upload to Supabase Storage
     const ext = (file.type.split('/')[1] ?? 'jpg').replace('jpeg', 'jpg');

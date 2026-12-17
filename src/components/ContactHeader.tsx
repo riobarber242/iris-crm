@@ -4,6 +4,8 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from './AuthProvider';
 import { InfoCategorias } from '@/components/ui/InfoCategorias';
 import CasinoCreateUserModal from './CasinoCreateUserModal';
+import { TelegramIcon } from '@/components/ui/TelegramIcon';
+import { telegramLabel } from '@/lib/telegram/label';
 
 type AgentOption = { id: string; name: string; active: boolean };
 
@@ -65,6 +67,7 @@ function optOutDetail(o: OptOutInfo): string {
 export default function ContactHeader({
   contactId,
   phone,
+  telegram,
   contactName,
   casinoDepositEnabled,
   initialCasinoUsername,
@@ -78,7 +81,9 @@ export default function ContactHeader({
   recargasMonto,
 }: {
   contactId:              string;
-  phone:                  string;
+  phone:                  string | null;
+  // Solo en contactos de Telegram, que no tienen teléfono, ni bot, ni campañas.
+  telegram?:              { name: string | null; username: string | null } | null;
   contactName?:           string | null;
   casinoDepositEnabled?:  boolean;
   initialCasinoUsername?: string | null;
@@ -183,12 +188,14 @@ export default function ContactHeader({
   }
 
   useEffect(() => {
+    if (telegram) return;
     let cancelled = false;
     fetch(`/api/contacts/optout?contactId=${contactId}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (!cancelled) setOptOut(d?.optedOut ? d : null); })
       .catch(() => {});
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contactId]);
 
   async function toggleOptOut() {
@@ -286,7 +293,8 @@ export default function ContactHeader({
     setNotesSaving(false);
   }
 
-  const display  = casinoUser || phone;
+  const subtitle = telegram ? telegramLabel(telegram.name, telegram.username) : (phone ?? '');
+  const display  = casinoUser || telegram?.name || subtitle;
   const initial  = display.charAt(0).toUpperCase();
   const botLabel = botState ? (BOT_STATE_LABEL[botState] ?? botState) : null;
   const hasRecargas = (recargasCount ?? 0) > 0;
@@ -353,7 +361,10 @@ export default function ContactHeader({
               🎰 {casinoUser}
             </p>
           )}
-          <p style={{ fontSize: '12px', color: '#999', margin: casinoUser ? '2px 0 0 0' : 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{phone}</p>
+          <p style={{ fontSize: '12px', color: '#999', margin: casinoUser ? '2px 0 0 0' : 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {telegram && <span style={{ marginRight: '5px', verticalAlign: '-3px', display: 'inline-flex' }}><TelegramIcon size={14} /></span>}
+            {subtitle}
+          </p>
         </div>
 
         {/* Pill de estado (editable, STATUS_COLOR) */}
@@ -572,7 +583,7 @@ export default function ContactHeader({
               )}
 
               {/* Bot state badge + reset */}
-              {botLabel ? (
+              {telegram ? null : botLabel ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <span style={{
                     background: '#f0f4ff', color: '#3b5bdb',
@@ -628,13 +639,13 @@ export default function ContactHeader({
               }}>
                 {casinoUser ? 'Editar usuario' : '+ Asignar usuario'}
               </button>
-              <button onClick={toggleOptOut} disabled={optOutBusy} title="Solo excluye de las campañas. El bot y el chat siguen igual." style={{
+              {!telegram && <button onClick={toggleOptOut} disabled={optOutBusy} title="Solo excluye de las campañas. El bot y el chat siguen igual." style={{
                 background: optOut ? '#34405e' : '#eef0f5', color: optOut ? '#fff' : '#34405e', fontWeight: 700, border: 'none',
                 borderRadius: '8px', padding: '4px 12px', cursor: optOutBusy ? 'not-allowed' : 'pointer', fontSize: '12px',
                 opacity: optOutBusy ? 0.6 : 1,
               }}>
                 {optOut ? '🔔 Quitar no molestar' : '🔕 No molestar'}
-              </button>
+              </button>}
               {blocked ? (
                 <button onClick={handleUnblock} style={{
                   background: '#22C55E', color: '#fff', fontWeight: 700, border: 'none',

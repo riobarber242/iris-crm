@@ -6,6 +6,7 @@ import type { SessionPayload } from '@/lib/session';
 import { checkRateLimit } from '@/lib/ratelimit';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { insertMessage } from '@/lib/messages';
+import { sendTelegramReply } from '@/lib/telegram/send';
 
 // Acceso por TENANT: admin, agente y operador acceden a cualquier contacto de
 // su tenant (la asignación no restringe). Devuelve null si tiene acceso, o una
@@ -169,11 +170,16 @@ export async function POST(request: Request) {
     // para mostrarlo en el chat en vez de un error genérico.
     let failureReason: string | null = null;
     try {
-      const wamid = await sendWhatsAppText(contact.phone, content, session.tenant_id, contact.whatsapp_number_id);
-      if (inserted?.id) {
-        await supabaseAdmin.from('messages')
-          .update({ status: 'sent', whatsapp_message_id: wamid })
-          .eq('id', inserted.id);
+      if (contact.phone === null) {
+        // Sin teléfono = contacto de Telegram (lo garantiza contacts_channel_check).
+        await sendTelegramReply({ tenantId: session.tenant_id, contactId, messageId: inserted.id, text: String(content) });
+      } else {
+        const wamid = await sendWhatsAppText(contact.phone, content, session.tenant_id, contact.whatsapp_number_id);
+        if (inserted?.id) {
+          await supabaseAdmin.from('messages')
+            .update({ status: 'sent', whatsapp_message_id: wamid })
+            .eq('id', inserted.id);
+        }
       }
     } catch (err: any) {
       failureReason =

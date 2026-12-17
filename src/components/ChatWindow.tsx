@@ -44,6 +44,7 @@ type Message = {
   reaction?: string | null;
   reply_to_wamid?: string | null;
   reply_to_preview?: string | null;
+  telegram_message_key?: string | null;
 };
 
 // Etiqueta de rol para la firma de mensajes manuales (ej: "jessica · operador").
@@ -107,9 +108,10 @@ interface ComposerProps {
   onSend: () => void;  // Enter → delega en handleSend del padre (el submit lo hace el form)
   onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onStartRecording: () => void;
+  textOnly: boolean;   // Telegram (Etapa 1): sin imágenes ni audios
 }
 const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { disabled, loading, cooldown, hasImage, onSend, onPaste, onStartRecording }, ref,
+  { disabled, loading, cooldown, hasImage, onSend, onPaste, onStartRecording, textOnly }, ref,
 ) {
   const [text, setText] = useState('');
   const taRef = useRef<HTMLTextAreaElement | null>(null);
@@ -154,9 +156,9 @@ const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } }}
-        onPaste={onPaste}
+        onPaste={textOnly ? undefined : onPaste}
         onFocus={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'end' })}
-        placeholder={hasImage ? 'Agregar descripción (opcional)...' : 'Escribí un mensaje... (podés pegar una imagen)'}
+        placeholder={textOnly ? 'Escribí un mensaje por Telegram...' : hasImage ? 'Agregar descripción (opcional)...' : 'Escribí un mensaje... (podés pegar una imagen)'}
         style={{
           flex: 1, minWidth: 0, resize: 'none', minHeight: '44px', maxHeight: `${TA_MAX_H}px`,
           background: '#F5F5F5', border: 'none', borderRadius: '22px', padding: '11px 16px',
@@ -165,8 +167,8 @@ const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
         }}
       />
 
-      {canSend ? (
-        <button type="submit" title="Enviar" aria-label="Enviar" className="wa-send-btn" style={{ background: '#C8FF00', color: '#000' }}>
+      {canSend || textOnly ? (
+        <button type="submit" disabled={!canSend} title="Enviar" aria-label="Enviar" className="wa-send-btn" style={{ background: canSend ? '#C8FF00' : '#e0e0e0', color: '#000' }}>
           {loading ? '…' : cooldown ? '✓' : (
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M3 11.5 L21 3 L13.5 21 L11 13.5 Z" fill="#000" stroke="#000" strokeWidth="1.2" strokeLinejoin="round" />
@@ -319,6 +321,7 @@ type ListHandlers = {
 
 interface MessageListProps {
   rows: Row[];
+  isTelegram: boolean;
   cajaEnabled: boolean;
   canEdit: boolean;
   canDelete: boolean;
@@ -335,7 +338,7 @@ interface MessageListProps {
 }
 
 const MessageList = React.memo(function MessageList({
-  rows, cajaEnabled, canEdit, canDelete, editingId, editingContent, savingEdit,
+  rows, isTelegram, cajaEnabled, canEdit, canDelete, editingId, editingContent, savingEdit,
   deletingMessageId, verifSentIds, verifSendingId, reactBarFor, reactBarDir,
   reactBarLeaveTimer, h,
 }: MessageListProps) {
@@ -359,7 +362,7 @@ const MessageList = React.memo(function MessageList({
       const isBot   = m.role === 'assistant';
       const isHuman = m.role === 'human';
       // Etiqueta superior solo para bot y cliente; el humano lleva firma abajo.
-      const roleLabel = isBot ? 'Iris 🤖' : 'Cliente';
+      const roleLabel = isBot ? (m.telegram_message_key ? 'Automático de Telegram' : 'Iris 🤖') : 'Cliente';
       // Firma del operador/agente debajo del mensaje manual (ej: "jessica · operador").
       // Si el mensaje no tiene autor guardado (mensajes viejos), no se muestra
       // firma (nada de "null" ni un genérico raro).
@@ -613,13 +616,13 @@ const MessageList = React.memo(function MessageList({
                     Reintentar
                   </button>
                 )}
-                <button
+                {!isTelegram && <button
                   type="button"
                   onClick={() => h.openTemplates()}
                   style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#1a7a3a', fontSize: '11px', fontWeight: 700, textDecoration: 'underline', padding: 0 }}
                 >
                   Usar plantilla
-                </button>
+                </button>}
               </>
             )}
             {/* Editar mensaje (solo CRM): staff, mensajes del equipo y solo
@@ -768,8 +771,9 @@ function reconcileSent(list: Message[], temp: Message, saved: Message | null): M
   });
 }
 
-export default function ChatWindow({ contactId, cajaEnabled = true, casinoDepositEnabled, casinoUsername, contactName }: {
+export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled = true, casinoDepositEnabled, casinoUsername, contactName }: {
   contactId: string;
+  isTelegram?: boolean; // conversación de Telegram: solo texto, sin plantillas
   // ¿El plan del cliente incluye Caja? Sin ella no hay comprobantes: se esconde
   // "Enviar a verificar" y no se consulta /api/comprobantes (que en esos planes
   // responde 404). Default true = comportamiento de siempre para quien no lo pasa.
@@ -1694,6 +1698,7 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
         )}
         <MessageList
           rows={rows}
+          isTelegram={isTelegram}
           cajaEnabled={cajaEnabled}
           canEdit={canEdit}
           canDelete={canDelete}
@@ -1793,13 +1798,13 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
             ><span style={{ fontSize: '18px' }}>😊</span> Emoji</button>
-            <button
+            {!isTelegram && <button
               type="button"
               onClick={() => { setShowActions(false); clearAudio(); imageInputRef.current?.click(); }}
               style={actionItem}
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar imagen</button>
+            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar imagen</button>}
             {/* Crear usuario casino: mismo gate que el botón de ContactHeader
                 (casino activo + el contacto aún no tiene usuario). */}
             {casinoDepositEnabled && !casinoUser && (
@@ -1844,7 +1849,7 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
         {sendError && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: '#FDECEA', color: '#B71C1C', borderRadius: '12px', padding: '10px 14px', marginBottom: '10px', fontSize: '13px', flexWrap: 'wrap' }}>
             <span style={{ flex: 1, minWidth: '160px' }}>⚠ {sendError}</span>
-            {is24hWindowError(sendError) && (
+            {!isTelegram && is24hWindowError(sendError) && (
               <button
                 type="button"
                 onClick={() => setShowTemplates(true)}
@@ -1905,6 +1910,7 @@ export default function ChatWindow({ contactId, cajaEnabled = true, casinoDeposi
                 onSend={() => handleSend()}
                 onPaste={handlePasteImage}
                 onStartRecording={startRecording}
+                textOnly={isTelegram}
               />
             </>
           )}

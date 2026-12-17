@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { formatRelativeTime } from '@/lib/formatRelativeTime';
 import { classifyPending } from '@/lib/pending';
+import { telegramLabel } from '@/lib/telegram/label';
 import { useAuth } from '@/components/AuthProvider';
+import { TelegramIcon } from '@/components/ui/TelegramIcon';
 
 // El sonido de pendiente nuevo lo dispara AdminShell (centralizado, suena en
 // toda la app y diferencia naranja/rojo). Acá ya no se emite beep para no
@@ -141,6 +143,7 @@ const ConversationRow = React.memo(function ConversationRow({
   // RPC server-side (pending_count) para no tener que traer el historial completo:
   // COUNT de mensajes role<>'human' con created_at > last_read_at. Ver route.ts.
   const pendingCount = contact.pending_count ?? 0;
+  const isTelegram   = contact.channel === 'telegram';
 
   const borderColor = badgeType === 'red' ? '#E53935'
                     : badgeType === 'orange' ? '#FF8C00'
@@ -174,11 +177,14 @@ const ConversationRow = React.memo(function ConversationRow({
                   background: badgeType === 'red' ? '#E53935' : '#FF8C00', flexShrink: 0,
                 }} />
               )}
+              {isTelegram && <TelegramIcon />}
               {(contact.casino_username ?? '').trim()
                 || (contact.name ?? '').trim()
-                || contact.phone}
+                || (isTelegram ? contact.telegram_name || 'Sin nombre' : contact.phone)}
             </p>
-            <p style={{ fontSize: '12px', color: '#999', margin: '2px 0 0 0' }}>{contact.phone}</p>
+            <p style={{ fontSize: '12px', color: '#999', margin: '2px 0 0 0' }}>
+              {isTelegram ? telegramLabel(contact.telegram_name, contact.telegram_username) : contact.phone}
+            </p>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

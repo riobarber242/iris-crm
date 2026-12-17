@@ -6,6 +6,7 @@ import { motivoDeFallo } from '@/lib/meta-error';
 import { toOggOpus } from '@/lib/audio/toOggOpus';
 import { logAudioFailure, type AudioFailure, type AudioFailureStage } from '@/lib/audio/failures';
 import { insertMessage } from '@/lib/messages';
+import { TELEGRAM_ONLY_TEXT } from '@/lib/telegram/send';
 
 export async function POST(req: NextRequest) {
   // Contexto de la falla: se va completando a medida que avanza el request.
@@ -52,6 +53,7 @@ export async function POST(req: NextRequest) {
     if (!contact) {
       return fail('datos', 404, 'Contacto no encontrado.', `Contacto no encontrado: ${contactId}`);
     }
+    if (contact.phone === null) return NextResponse.json({ error: TELEGRAM_ONLY_TEXT }, { status: 409 });
     ctx.contact_id = contactId;
 
     const baseMime = file.type.split(';')[0].trim();

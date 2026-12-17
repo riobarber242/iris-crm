@@ -270,6 +270,7 @@ export async function resolveContacts(
   const base = () => applyScope(
     supabaseAdmin
       .from('contacts').select('id, phone, name, whatsapp_number_id').eq('tenant_id', tenantId).neq('blocked', true)
+      .not('phone', 'is', null) // sin teléfono = contacto de Telegram: nunca entra en una campaña
       .order('created_at', { ascending: true }).order('id', { ascending: true }),
     scope, senderIds, legacyIds,
   );
@@ -387,7 +388,8 @@ export async function resolveAudience(
         .select('id, phone, name, whatsapp_number_id')
         .eq('tenant_id', tenantId)
         .in('id', slice)
-        .neq('blocked', true);
+        .neq('blocked', true)
+        .not('phone', 'is', null); // Telegram, ver resolveContacts
       if (error) {
         return { error: `Error resolviendo destinatarios: ${error.message}`, onFail: 'borrador' };
       }
