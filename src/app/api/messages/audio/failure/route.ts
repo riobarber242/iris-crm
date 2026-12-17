@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
 
   const { data: contact, error } = await supabaseAdmin
     .from('contacts')
-    .select('id')
+    .select('id, phone')
     .eq('id', body.contactId)
     .eq('tenant_id', session.tenant_id)
     .maybeSingle();
@@ -31,6 +31,7 @@ export async function POST(req: NextRequest) {
   const ok = await logAudioFailure({
     tenant_id: session.tenant_id,
     contact_id: contact.id,
+    ...(contact.phone === null ? { channel: 'telegram' as const } : {}),
     agent_id: session.sub,
     agent_name: session.name,
     stage,

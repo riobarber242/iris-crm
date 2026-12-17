@@ -3,6 +3,7 @@
 
 const API = 'https://api.telegram.org';
 const TIMEOUT_MS = 10_000;
+const DOWNLOAD_TIMEOUT_MS = 40_000;
 
 // Telegram no sigue redirecciones e irisonline.app redirige a www: va directo a www.
 export function telegramWebhookUrl(accountId: string): string {
@@ -26,16 +27,30 @@ export class TelegramApiError extends Error {
   }
 }
 
-export async function callTelegram<T = any>(token: string, method: string, params: Record<string, unknown> = {}): Promise<T> {
+// Archivo adjunto de un envío (va como multipart en vez de JSON).
+export type TelegramUpload = { field: string; data: Buffer; name: string; mime: string };
+
+export async function callTelegram<T = any>(
+  token: string, method: string, params: Record<string, unknown> = {},
+  opts: { upload?: TelegramUpload; timeoutMs?: number } = {},
+): Promise<T> {
+  let request: RequestInit = { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(params) };
+  if (opts.upload) {
+    const { field, data, name, mime } = opts.upload;
+    const form = new FormData();
+    for (const [k, v] of Object.entries(params)) form.set(k, String(v));
+    form.set(field, new Blob([new Uint8Array(data)], { type: mime }), name);
+    request = { body: form };
+  }
+
   let status: number;
   let body: any;
   try {
     const res = await fetch(`${API}/bot${token}/${method}`, {
-      method:  'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify(params),
-      cache:   'no-store',
-      signal:  AbortSignal.timeout(TIMEOUT_MS),
+      ...request,
+      method: 'POST',
+      cache:  'no-store',
+      signal: AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS),
     });
     status = res.status;
     body = await res.json();
@@ -49,6 +64,19 @@ export async function callTelegram<T = any>(token: string, method: string, param
     throw new TelegramApiError(method, body?.error_code ?? status, description, body?.parameters?.retry_after ?? null);
   }
   return body.result as T;
+}
+
+// Baja un archivo por su file_id. La URL también lleva el token: mismo cuidado.
+export async function downloadTelegramFile(token: string, fileId: string): Promise<Buffer> {
+  const { file_path } = await callTelegram<{ file_path?: string }>(token, 'getFile', { file_id: fileId });
+  if (!file_path) throw new TelegramApiError('getFile', null, 'no devolvió el archivo');
+  let status: number | null = null;
+  try {
+    const res = await fetch(`${API}/file/bot${token}/${file_path}`, { cache: 'no-store', signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+    status = res.status;
+    if (res.ok) return Buffer.from(await res.arrayBuffer());
+  } catch { /* se informa abajo, sin el error original */ }
+  throw new TelegramApiError('descarga', status, status && status !== 200 ? `error ${status}` : 'se cortó o no respondió a tiempo');
 }
 
 export type TelegramUser = {

@@ -42,6 +42,7 @@ async function handle(req: NextRequest) {
     .from('messages')
     .select('id, content, contact_id, tenant_id, created_at')
     .like('content', '%"pending":true%')
+    .is('telegram_message_key', null) // los de Telegram tienen su propio cron
     .order('created_at', { ascending: false })
     .limit(limit);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });

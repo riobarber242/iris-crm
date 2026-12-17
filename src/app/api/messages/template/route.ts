@@ -5,7 +5,7 @@ import { sendWhatsAppTemplate } from '@/lib/meta/client';
 import { wabaOfNumber, resolveWaba } from '@/lib/waba';
 import { syncTemplateStatuses } from '@/lib/templates-sync';
 import { insertMessage } from '@/lib/messages';
-import { TELEGRAM_ONLY_TEXT } from '@/lib/telegram/send';
+import { TELEGRAM_NO_TEMPLATES } from '@/lib/telegram/send';
 import { isChatSendable, renderWithName, templatePlaceholders, type ChatTemplate } from '@/lib/chat-templates';
 
 const APPROVED = 'APPROVED';
@@ -87,7 +87,7 @@ export async function POST(request: Request) {
     .eq('tenant_id', session.tenant_id)
     .maybeSingle();
   if (!contact) return new NextResponse('Sin acceso a este contacto', { status: 403 });
-  if (contact.phone === null) return new NextResponse(TELEGRAM_ONLY_TEXT, { status: 409 });
+  if (contact.phone === null) return new NextResponse(TELEGRAM_NO_TEMPLATES, { status: 409 });
 
   const { data: tpl } = await supabaseAdmin
     .from('whatsapp_templates')

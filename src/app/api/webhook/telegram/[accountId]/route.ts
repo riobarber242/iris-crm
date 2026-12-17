@@ -9,6 +9,9 @@ import { handleTelegramUpdate } from '@/lib/telegram/handler';
 //
 // Distinto de 2xx = Telegram reintenta. Solo se devuelve 5xx cuando reintentar sirve.
 
+// La respuesta es inmediata; el margen es para bajar el archivo después (hasta 20 MB).
+export const maxDuration = 60;
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const sha = (s: string) => createHash('sha256').update(s).digest();
 

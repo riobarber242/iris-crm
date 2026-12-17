@@ -3,8 +3,12 @@ import { supabaseAdmin } from '@/lib/db';
 import { getSessionAgent } from '@/lib/current-agent';
 import { sendWhatsAppImage } from '@/lib/meta/client';
 import { insertMessage } from '@/lib/messages';
-import { TELEGRAM_ONLY_TEXT } from '@/lib/telegram/send';
+import { sendTelegramMedia } from '@/lib/telegram/send';
+import { logAudioFailure } from '@/lib/audio/failures';
 import { makeThumb, thumbPathFor } from '@/lib/thumb-generate';
+
+// Convertir y subir el archivo puede pasar el límite por defecto de la función.
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
@@ -30,7 +34,6 @@ export async function POST(req: NextRequest) {
     if (!contact) {
       return NextResponse.json({ error: 'Contacto no encontrado' }, { status: 404 });
     }
-    if (contact.phone === null) return NextResponse.json({ error: TELEGRAM_ONLY_TEXT }, { status: 409 });
 
     // Upload to Supabase Storage
     const ext = (file.type.split('/')[1] ?? 'jpg').replace('jpeg', 'jpg');
@@ -65,6 +68,23 @@ export async function POST(req: NextRequest) {
     });
 
     const publicUrl = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/comprobantes/${path}`;
+
+    if (contact.phone === null) {
+      // Sin teléfono = contacto de Telegram.
+      const { saved, unsaved, failure } = await sendTelegramMedia({
+        session, contactId, type: 'image', content: { _type: 'image', url: publicUrl, caption },
+        payload: { photo: buffer, mime: file.type, caption },
+      });
+      if (unsaved || failure) {
+        await logAudioFailure({
+          tenant_id: session.tenant_id, contact_id: contactId, agent_id: session.sub, agent_name: session.name,
+          channel: 'telegram', media_type: 'image', stage: unsaved ? 'guardado' : 'envio_telegram',
+          error_message: unsaved ?? failure, mime: file.type, size_bytes: file.size, user_agent: req.headers.get('user-agent'),
+        });
+      }
+      if (unsaved) return NextResponse.json({ error: 'No se pudo guardar la imagen y no se envió. Reintentá.' }, { status: 500 });
+      return NextResponse.json(failure ? { ...saved, error: `No se pudo enviar la imagen. ${failure}` } : saved, { status: failure ? 207 : 201 });
+    }
 
     // El wamid se guarda en la fila: es la ÚNICA clave con la que el webhook de
     // status (processStatus) matchea el mensaje para pasarlo a entregado/leído.

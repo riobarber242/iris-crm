@@ -108,10 +108,9 @@ interface ComposerProps {
   onSend: () => void;  // Enter → delega en handleSend del padre (el submit lo hace el form)
   onPaste: (e: React.ClipboardEvent<HTMLTextAreaElement>) => void;
   onStartRecording: () => void;
-  textOnly: boolean;   // Telegram (Etapa 1): sin imágenes ni audios
 }
 const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { disabled, loading, cooldown, hasImage, onSend, onPaste, onStartRecording, textOnly }, ref,
+  { disabled, loading, cooldown, hasImage, onSend, onPaste, onStartRecording }, ref,
 ) {
   const [text, setText] = useState('');
   const taRef = useRef<HTMLTextAreaElement | null>(null);
@@ -156,9 +155,9 @@ const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSend(); } }}
-        onPaste={textOnly ? undefined : onPaste}
+        onPaste={onPaste}
         onFocus={(e) => e.currentTarget.scrollIntoView({ behavior: 'smooth', block: 'end' })}
-        placeholder={textOnly ? 'Escribí un mensaje por Telegram...' : hasImage ? 'Agregar descripción (opcional)...' : 'Escribí un mensaje... (podés pegar una imagen)'}
+        placeholder={hasImage ? 'Agregar descripción (opcional)...' : 'Escribí un mensaje... (podés pegar una imagen)'}
         style={{
           flex: 1, minWidth: 0, resize: 'none', minHeight: '44px', maxHeight: `${TA_MAX_H}px`,
           background: '#F5F5F5', border: 'none', borderRadius: '22px', padding: '11px 16px',
@@ -167,8 +166,8 @@ const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
         }}
       />
 
-      {canSend || textOnly ? (
-        <button type="submit" disabled={!canSend} title="Enviar" aria-label="Enviar" className="wa-send-btn" style={{ background: canSend ? '#C8FF00' : '#e0e0e0', color: '#000' }}>
+      {canSend ? (
+        <button type="submit" title="Enviar" aria-label="Enviar" className="wa-send-btn" style={{ background: '#C8FF00', color: '#000' }}>
           {loading ? '…' : cooldown ? '✓' : (
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M3 11.5 L21 3 L13.5 21 L11 13.5 Z" fill="#000" stroke="#000" strokeWidth="1.2" strokeLinejoin="round" />
@@ -231,6 +230,7 @@ type MediaContent = {
   contacts?: SharedContact[];  // contacts
   pending?: boolean;           // media entrante que aún no se pudo descargar de Meta (se reintenta)
   failed?: boolean;            // media que ya no se pudo recuperar (Meta la purgó)
+  error?: string;              // motivo para mostrar (solo Telegram)
   media_id?: string;           // id del media en Meta, para el reintento
 };
 
@@ -456,13 +456,19 @@ const MessageList = React.memo(function MessageList({
               </div>
             </div>
           ) : media?.pending ? (
-            <span style={{ fontSize: '14px', opacity: 0.85 }}>
-              {MEDIA_LABEL[media._type] ?? '📎 Archivo'} · procesando…
-            </span>
+            <div>
+              <span style={{ fontSize: '14px', opacity: 0.85 }}>
+                {MEDIA_LABEL[media._type] ?? '📎 Archivo'} · procesando…
+              </span>
+              {isTelegram && media.caption && <p style={{ margin: '6px 0 0 0', fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{media.caption}</p>}
+            </div>
           ) : media?.failed ? (
-            <span style={{ fontSize: '14px', opacity: 0.7, fontStyle: 'italic' }}>
-              {MEDIA_LABEL[media._type] ?? '📎 Archivo'} no disponible
-            </span>
+            <div>
+              <span style={{ fontSize: '14px', opacity: 0.7, fontStyle: 'italic' }}>
+                {MEDIA_LABEL[media._type] ?? '📎 Archivo'} no disponible{media.error && `. ${media.error}`}
+              </span>
+              {isTelegram && media.caption && <p style={{ margin: '6px 0 0 0', fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{media.caption}</p>}
+            </div>
           ) : media?._type === 'image' ? (
             <div>
               <img
@@ -483,11 +489,14 @@ const MessageList = React.memo(function MessageList({
               {media.caption && <p style={{ margin: '6px 0 0 0', fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{media.caption}</p>}
             </div>
           ) : media?._type === 'audio' ? (
-            <audio
-              controls
-              src={media.url}
-              style={{ width: '100%', minWidth: '200px', marginTop: '2px' }}
-            />
+            <div>
+              <audio
+                controls
+                src={media.url}
+                style={{ width: '100%', minWidth: '200px', marginTop: '2px' }}
+              />
+              {isTelegram && media.caption && <p style={{ margin: '6px 0 0 0', fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{media.caption}</p>}
+            </div>
           ) : media?._type === 'sticker' ? (
             <img
               src={media.url}
@@ -506,7 +515,10 @@ const MessageList = React.memo(function MessageList({
                 {media.caption && <p style={{ margin: '6px 0 0 0', fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{media.caption}</p>}
               </div>
             ) : (
-              <a href={media.url} target="_blank" rel="noreferrer" style={{ fontSize: '14px', textDecoration: 'underline', color: 'inherit' }}>📎 {media.filename || 'Ver archivo'}</a>
+              <div>
+                <a href={media.url} target="_blank" rel="noreferrer" style={{ fontSize: '14px', textDecoration: 'underline', color: 'inherit' }}>📎 {media.filename || 'Ver archivo'}</a>
+                {isTelegram && media.caption && <p style={{ margin: '6px 0 0 0', fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{media.caption}</p>}
+              </div>
             )
           ) : media?._type === 'video' ? (
             <div>
@@ -773,7 +785,7 @@ function reconcileSent(list: Message[], temp: Message, saved: Message | null): M
 
 export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled = true, casinoDepositEnabled, casinoUsername, contactName }: {
   contactId: string;
-  isTelegram?: boolean; // conversación de Telegram: solo texto, sin plantillas
+  isTelegram?: boolean; // conversación de Telegram: sin plantillas
   // ¿El plan del cliente incluye Caja? Sin ella no hay comprobantes: se esconde
   // "Enviar a verificar" y no se consulta /api/comprobantes (que en esos planes
   // responde 404). Default true = comportamiento de siempre para quien no lo pasa.
@@ -1798,13 +1810,13 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
             ><span style={{ fontSize: '18px' }}>😊</span> Emoji</button>
-            {!isTelegram && <button
+            <button
               type="button"
               onClick={() => { setShowActions(false); clearAudio(); imageInputRef.current?.click(); }}
               style={actionItem}
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar imagen</button>}
+            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar imagen</button>
             {/* Crear usuario casino: mismo gate que el botón de ContactHeader
                 (casino activo + el contacto aún no tiene usuario). */}
             {casinoDepositEnabled && !casinoUser && (
@@ -1910,7 +1922,6 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
                 onSend={() => handleSend()}
                 onPaste={handlePasteImage}
                 onStartRecording={startRecording}
-                textOnly={isTelegram}
               />
             </>
           )}

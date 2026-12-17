@@ -20,6 +20,8 @@ export type MessageFields = Record<string, any>;
 // Postgrest, con .message), para no cambiar el manejo de errores de los callers.
 export async function insertMessage(
   fields: MessageFields,
+  // broadcast: false = el caller avisa después (Telegram guarda la media antes de enviarla).
+  opts: { broadcast?: boolean } = {},
 ): Promise<{ data: any | null; error: any }> {
   const { data, error } = await supabaseAdmin
     .from('messages')
@@ -27,7 +29,7 @@ export async function insertMessage(
     .select('*')
     .single();
 
-  if (!error && data) {
+  if (!error && data && opts.broadcast !== false) {
     // Señal sin contenido. No la await-eamos como crítica: si falla, el mensaje ya
     // está guardado y el polling / postgres_changes lo traen igual.
     await broadcastNewMessage(fields.tenant_id ?? '', fields.contact_id).catch(() => {});

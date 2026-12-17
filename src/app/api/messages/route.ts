@@ -172,7 +172,7 @@ export async function POST(request: Request) {
     try {
       if (contact.phone === null) {
         // Sin teléfono = contacto de Telegram (lo garantiza contacts_channel_check).
-        await sendTelegramReply({ tenantId: session.tenant_id, contactId, messageId: inserted.id, text: String(content) });
+        await sendTelegramReply({ tenantId: session.tenant_id, contactId, messageId: inserted.id, payload: { text: String(content) } });
       } else {
         const wamid = await sendWhatsAppText(contact.phone, content, session.tenant_id, contact.whatsapp_number_id);
         if (inserted?.id) {

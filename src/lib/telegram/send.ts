@@ -1,36 +1,89 @@
 import { supabaseAdmin } from '@/lib/db';
+import { insertMessage } from '@/lib/messages';
+import { broadcastNewMessage } from '@/lib/realtime-broadcast';
+import type { SessionPayload } from '@/lib/session';
 import { accountOfTenant, readTelegramSecret } from './accounts';
-import { callTelegram, TelegramApiError } from './client';
+import { callTelegram, TelegramApiError, type TelegramUpload } from './client';
 import { telegramMessageKey } from './handler';
 
 const MAX_TEXT = 4096;
+const MAX_CAPTION = 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const UPLOAD_TIMEOUT_MS = 20_000; // el navegador corta a los 30 s
 
-// Para las rutas que todavía no soportan Telegram (imágenes, audios, plantillas).
-export const TELEGRAM_ONLY_TEXT = 'Por Telegram, desde IRIS por ahora solo se puede mandar texto. Usá el celular para esto.';
+export const TELEGRAM_NO_TEMPLATES = 'Las plantillas son solo de WhatsApp.';
 
 const DISCONNECTED = 'La cuenta de Telegram está desconectada del bot. Volvé a conectarla en Telegram → Ajustes → Telegram Business → Chatbots.';
 
+type Payload =
+  | { text: string }
+  | { photo: Buffer; mime: string; caption: string }
+  | { voice: Buffer };
+
+type Target = { tenantId: string; contactId: string; messageId: string };
+
 // Manda por Telegram un mensaje del operador YA guardado en `messages` y lo deja como
 // enviado o fallido. Si falla, tira un Error con el motivo listo para mostrar.
-export async function sendTelegramReply(opts: {
-  tenantId: string; contactId: string; messageId: string; text: string;
-}): Promise<void> {
+export async function sendTelegramReply({ payload, ...target }: Target & { payload: Payload }): Promise<void> {
   let key: string;
   try {
-    key = await deliver(opts);
+    key = await deliver(target, payload);
   } catch (err) {
     const { error } = await supabaseAdmin.from('messages')
       .update({ status: 'failed', error_message: (err as Error).message })
-      .eq('id', opts.messageId).eq('tenant_id', opts.tenantId);
+      .eq('id', target.messageId).eq('tenant_id', target.tenantId);
     if (error) console.error('[telegram] No se pudo marcar como fallido:', error.message);
     throw err;
   }
-  await markSent(opts, key);
+  await markSent(target, key);
 }
 
-async function deliver({ tenantId, contactId, text }: { tenantId: string; contactId: string; text: string }): Promise<string> {
-  if (text.length > MAX_TEXT) throw new Error(`Telegram acepta hasta ${MAX_TEXT} caracteres por mensaje. Dividilo en dos.`);
+// Foto o audio ya subido a Storage: lo guarda en el chat y lo manda. Se guarda ANTES de
+// enviar: si la base no responde, no sale nada. `unsaved` = no se guardó ni se envió;
+// `failure` = quedó en el chat como no entregado.
+//
+// La señal a los navegadores sale al terminar: si saliera al guardar, quien la manda
+// vería dos burbujas (la propia y la guardada) mientras Telegram recibe el archivo.
+export async function sendTelegramMedia(opts: {
+  session: SessionPayload; contactId: string; type: 'image' | 'audio'; content: Record<string, any>; payload: Payload;
+}): Promise<{ saved?: any; unsaved?: string; failure?: string }> {
+  const { session, contactId, type, content, payload } = opts;
+  const { data: row, error } = await insertMessage({
+    tenant_id: session.tenant_id, contact_id: contactId, role: 'human', type, content: JSON.stringify(content),
+    agent_id: session.sub, agent_name: session.name, agent_role: session.role,
+  }, { broadcast: false });
+  if (error || !row) return { unsaved: error?.message ?? 'sin datos' };
+
+  try {
+    await sendTelegramReply({ tenantId: session.tenant_id, contactId, messageId: row.id, payload });
+    return { saved: { ...row, status: 'sent' } };
+  } catch (err) {
+    const failure = (err as Error).message;
+    return { saved: { ...row, status: 'failed', error_message: failure }, failure };
+  } finally {
+    await broadcastNewMessage(session.tenant_id, contactId).catch(() => {});
+  }
+}
+
+function toRequest(payload: Payload): { method: string; params: Record<string, unknown>; upload?: TelegramUpload } {
+  if ('text' in payload) {
+    if (payload.text.length > MAX_TEXT) throw new Error(`Telegram acepta hasta ${MAX_TEXT} caracteres por mensaje. Dividilo en dos.`);
+    return { method: 'sendMessage', params: { text: payload.text } };
+  }
+  // Los archivos van adjuntos y no por URL: por URL Telegram acepta menos (1 MB en
+  // notas de voz, 5 MB en fotos).
+  if ('voice' in payload) {
+    return { method: 'sendVoice', params: {}, upload: { field: 'voice', data: payload.voice, name: 'audio.ogg', mime: 'audio/ogg' } };
+  }
+  if (payload.caption.length > MAX_CAPTION) throw new Error(`Telegram acepta hasta ${MAX_CAPTION} caracteres junto a una foto. Mandá el texto aparte.`);
+  return {
+    method: 'sendPhoto', params: payload.caption ? { caption: payload.caption } : {},
+    upload: { field: 'photo', data: payload.photo, name: 'foto', mime: payload.mime },
+  };
+}
+
+async function deliver({ tenantId, contactId }: Target, payload: Payload): Promise<string> {
+  const { method, params, upload } = toRequest(payload);
 
   const { data: contact, error } = await supabaseAdmin
     .from('contacts').select('telegram_chat_id').eq('id', contactId).eq('tenant_id', tenantId).maybeSingle();
@@ -42,11 +95,11 @@ async function deliver({ tenantId, contactId, text }: { tenantId: string; contac
 
   const token = readTelegramSecret(account, 'bot_token_enc');
   try {
-    const sent = await callTelegram<{ message_id: number }>(token, 'sendMessage', {
+    const sent = await callTelegram<{ message_id: number }>(token, method, {
       business_connection_id: account.business_connection_id,
       chat_id: contact.telegram_chat_id,
-      text,
-    });
+      ...params,
+    }, upload && { upload, timeoutMs: UPLOAD_TIMEOUT_MS });
     return telegramMessageKey(account.business_user_id, contact.telegram_chat_id, sent.message_id);
   } catch (err) {
     if (!(err instanceof TelegramApiError)) throw err;
@@ -61,6 +114,8 @@ async function reasonFor(err: TelegramApiError, tenantId: string, contactId: str
   if (err.code === 429) return `Telegram pidió esperar ${err.retryAfter ?? 'unos'} segundos antes de mandar otro mensaje.`;
   if (err.code === 401) return 'El token del bot de Telegram ya no sirve. Cargá el nuevo en Admin → Clientes.';
   if (/connection/i.test(err.message)) return DISCONNECTED;
+  if (/VOICE_MESSAGES_FORBIDDEN/i.test(err.message)) return 'Esta persona no acepta notas de voz en Telegram. Escribile un texto.';
+  if (/PHOTO_INVALID_DIMENSIONS|IMAGE_PROCESS_FAILED/i.test(err.message)) return 'Telegram no acepta esta imagen (formato o medidas). Probá con una captura o un JPG más chico.';
   if (!canReply) return 'El bot no tiene permiso para responder. Activalo en Telegram → Ajustes → Telegram Business → Chatbots.';
 
   // La ventana la decide Telegram; acá solo se explica el rechazo.
@@ -75,15 +130,15 @@ async function reasonFor(err: TelegramApiError, tenantId: string, contactId: str
 }
 
 // El mensaje ya salió: nada de acá puede hacerlo figurar como fallido.
-async function markSent(opts: { tenantId: string; messageId: string }, key: string): Promise<void> {
+async function markSent({ tenantId, messageId }: Target, key: string): Promise<void> {
   const update = () => supabaseAdmin.from('messages')
     .update({ status: 'sent', telegram_message_key: key })
-    .eq('id', opts.messageId).eq('tenant_id', opts.tenantId);
+    .eq('id', messageId).eq('tenant_id', tenantId);
   let { error } = await update();
   // El eco llegó antes que esta línea y ocupó la clave: se borra el eco, queda el del operador.
   if (error?.code === '23505') {
     await supabaseAdmin.from('messages').delete()
-      .eq('tenant_id', opts.tenantId).eq('telegram_message_key', key).neq('id', opts.messageId);
+      .eq('tenant_id', tenantId).eq('telegram_message_key', key).neq('id', messageId);
     ({ error } = await update());
   }
   if (error) console.error('[telegram] Enviado, pero no se pudo guardar el estado:', error.message);

@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/db';
 import { insertMessage } from '@/lib/messages';
 import { notifyContactAgents } from '@/lib/push';
 import { applyBusinessConnection, readTelegramSecret, type TelegramAccount } from './accounts';
+import { fetchTelegramMedia, inboundMedia, logInboundFailure } from './media';
 import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConnection } from './client';
 
 // Procesa UN aviso de Telegram ya autenticado. El cliente sale SIEMPRE de `account`
@@ -17,22 +18,18 @@ import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConne
 // @BotFather (es un bot, pero su usuario no termina en "bot"; ahí viajan los tokens).
 const TELEGRAM_SYSTEM_IDS = new Set([777000, 1271266957, 489000, 93372553]);
 
-// Etapa 1 = solo texto. Lo demás entra como un aviso, para que el operador sepa que el
-// cliente mandó algo y lo mire en el celular. Lo que no está acá (fijados, cambios de
-// grupo, etc.) es un aviso del sistema y se ignora.
-const MEDIA: [string, string][] = [
-  ['photo', '📷 Imagen'], ['sticker', '🌟 Sticker'], ['voice', '🎤 Audio'], ['audio', '🎤 Audio'],
-  ['video', '🎬 Video'], ['video_note', '🎬 Video'], ['animation', '🎬 GIF'], ['document', '📄 Documento'],
-  ['location', '📍 Ubicación'], ['contact', '👤 Contacto'], ['poll', '📊 Encuesta'],
+// Fotos, audios, videos y documentos se traen (ver media.ts). Esto otro entra como un
+// aviso, para que el operador sepa que el cliente mandó algo y lo mire en el celular. Lo
+// que no está acá (fijados, cambios de grupo, etc.) es un aviso del sistema y se ignora.
+const NOTICES: [string, string][] = [
+  ['sticker', '🌟 Sticker'], ['location', '📍 Ubicación'], ['contact', '👤 Contacto'], ['poll', '📊 Encuesta'],
 ];
 
-function telegramContent(message: any): string | null {
+function telegramText(message: any): string | null {
   const text = String(message?.text ?? '').trim();
   if (text) return text;
-  const media = MEDIA.find(([key]) => message?.[key]);
-  if (!media) return null;
-  const caption = String(message.caption ?? '').trim();
-  return `${media[1]} (abrilo en Telegram)${caption ? `\n${caption}` : ''}`;
+  const notice = NOTICES.find(([key]) => message?.[key]);
+  return notice ? `${notice[1]} (abrilo en Telegram)` : null;
 }
 
 export function telegramMessageKey(ownerId: number, chatId: number, messageId: number): string {
@@ -77,7 +74,8 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
   if (chat?.type !== 'private' || !from || !Number.isSafeInteger(chatId) || !(messageId > 0)) return 'no es un chat privado';
   if (TELEGRAM_SYSTEM_IDS.has(chatId) || TELEGRAM_SYSTEM_IDS.has(Number(from.id))) return 'aviso de Telegram';
 
-  const content = telegramContent(message);
+  const media = inboundMedia(message);
+  const content = media ? JSON.stringify(media.content) : telegramText(message);
   if (!content) return 'aviso del sistema';
 
   const account = await resolveConnection(received, message.business_connection_id);
@@ -97,18 +95,28 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
   // Saludo/ausencia automáticos de Telegram: van como 'assistant' para que la
   // conversación siga pendiente. Como 'human' figuraría atendida sin estarlo.
   const automatic = outgoing && message.is_from_offline === true;
-  const { error } = await insertMessage({
+  const key = telegramMessageKey(owner, chatId, messageId);
+  const { data: saved, error } = await insertMessage({
     tenant_id:            account.tenant_id,
     contact_id:           contact.id,
     role:                 !outgoing ? 'user' : automatic ? 'assistant' : 'human',
     content,
-    type:                 'text',
-    telegram_message_key: telegramMessageKey(owner, chatId, messageId),
+    type:                 media?.type ?? 'text',
+    telegram_message_key: key,
     ...(outgoing ? { status: 'sent' } : {}),
     ...(outgoing && !automatic ? { agent_name: 'Desde el celular' } : {}),
   });
   if (error?.code === '23505') return 'repetido';
   if (error) throw new Error(`No se pudo guardar el mensaje: ${error.message}`);
+
+  // El archivo se baja con el mensaje ya guardado y Telegram ya respondido. Si la función
+  // muere en el medio, lo retoma el cron retry-media-telegram.
+  if (media?.content.pending) {
+    const token = readTelegramSecret(account, 'bot_token_enc');
+    after(fetchTelegramMedia({ id: saved.id, tenant_id: account.tenant_id, contact_id: contact.id, telegram_message_key: key, content }, token));
+  } else if (media) {
+    after(logInboundFailure({ tenant_id: account.tenant_id, contact_id: contact.id }, media.content, media.content.error));
+  }
 
   if (outgoing) {
     // Contestar desde el celular es haberla leído, igual que abrirla en IRIS.
@@ -124,7 +132,7 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
   after(
     notifyContactAgents(contact.assigned_agent_id ?? null, account.tenant_id, {
       title: 'IRIS · Telegram',
-      body:  `${contact.casino_username || contact.name || contact.telegram_name || 'Cliente'}: ${content.slice(0, 120)}`,
+      body:  `${contact.casino_username || contact.name || contact.telegram_name || 'Cliente'}: ${(media?.label ?? content).slice(0, 120)}`,
       url:   `/conversaciones/${contact.id}`,
       kind:  'conversation',
     }).catch((err) => console.warn('[telegram] push falló (ignorado):', err?.message ?? err)),
