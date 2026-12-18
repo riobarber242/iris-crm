@@ -524,7 +524,8 @@ function ConfirmModal({ campaign, pending, onCancel, onDone, onConflict }: {
       }
       if (!res.ok) { setError(body?.error ?? 'No se pudo completar la acción.'); setBusy(false); return; }
       onDone(isDelete
-        ? `${body.deleted} ${plural(body.deleted, 'contacto eliminado', 'contactos eliminados')} y en "no molestar".`
+        ? `${body.deleted} ${plural(body.deleted, 'contacto eliminado', 'contactos eliminados')}.`
+          + (body.kept > 0 ? ` ${body.kept} ${plural(body.kept, 'no se borró', 'no se borraron')}: ${plural(body.kept, 'tiene', 'tienen')} cargas verificadas o un Telegram unido.` : '')
         : `${body.count} ${plural(body.count, 'contacto marcado', 'contactos marcados')} como "no molestar".`);
     } catch {
       setError('Error de red. No se hizo ningún cambio.');
@@ -550,7 +551,10 @@ function ConfirmModal({ campaign, pending, onCancel, onDone, onConflict }: {
           {isDelete ? (
             <>
               <li>Se borran también sus conversaciones y comprobantes.</li>
-              <li>Quedan en "no molestar": si se vuelven a importar, no reciben campañas.</li>
+              {pending.group === 'negativo'
+                ? <li>Quedan en "no molestar": si se vuelven a importar, no reciben campañas.</li>
+                : <li>Si el número vuelve en un archivo, no se importa. Si la persona escribe, entra normal.</li>}
+              <li>No se borra a quien tenga cargas o pagos verificados.</li>
               <li>No se puede deshacer.</li>
             </>
           ) : (

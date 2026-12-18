@@ -12,6 +12,7 @@ import { generateBotResponse } from '../groq';
 import { insertMessage } from '../messages';
 import { logAudioFailure } from '../audio/failures';
 import { fireClickAutoReply } from '../campaigns/click-autoreply-runner';
+import { removeSuppressions } from '../campaigns/suppressions';
 import { planForTenant } from '../plan-guard';
 import { hasFeature } from '../plan';
 import { after } from 'next/server';
@@ -692,6 +693,10 @@ async function processMessage(
     return;
   }
   console.log(`[webhook] Contact: id=${contact.id} phone=${contact.phone} isNew=${isNew} status=${contact.status} conversation_state=${contact.conversation_state ?? 'null'}`);
+
+  // Escribió: el número es válido. Si estaba en la lista interna de números inválidos
+  // eliminados, sale (los dos formatos: el contacto puede estar guardado distinto).
+  after(removeSuppressions(tenantId, [from, contact.phone]));
 
   // ── Persistir por cuál número habla este contacto ───────────────────────────
   // Si escribió a OTRO número del tenant (o es un contacto previo a multi-número,

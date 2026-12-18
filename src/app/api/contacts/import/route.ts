@@ -3,6 +3,8 @@ import { supabaseAdmin } from '@/lib/db';
 import { inferProvinciaFromPhone } from '@/lib/phone-province';
 import { getSessionAgent } from '@/lib/current-agent';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
+import { phoneKey } from '@/lib/campaigns/optouts';
+import { suppressedAmong } from '@/lib/campaigns/suppressions';
 
 type ContactInput = { phone: string; casino_username?: string; name?: string };
 
@@ -68,6 +70,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ imported: 0, updated: 0, skipped: contacts.length });
   }
 
+  // Números que ya se eliminaron por inválidos: no vuelven a entrar (cuentan como
+  // salteados). Si el contacto existe, se actualiza igual.
+  const suppressed = await suppressedAmong(tenantId, rows.map((c) => c.phone));
+  if ('error' in suppressed) return NextResponse.json({ error: suppressed.error }, { status: 500 });
+  const allowed = (phone: string) => !suppressed.keys.has(phoneKey(phone));
+
   // ── Modo actualizar: completa campos vacíos de contactos existentes ─────────
   // phone + tenant_id son la clave y nunca se tocan. Solo se escriben name,
   // casino_username y provincia cuando el CSV los trae y el contacto los tiene
@@ -93,7 +101,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Nuevos → mismo insert que el modo insert.
-    const newRows = unique.filter((c) => !existing.has(c.phone));
+    const newRows = unique.filter((c) => !existing.has(c.phone) && allowed(c.phone));
     let imported = 0;
     if (newRows.length > 0) {
       const { data, error } = await supabaseAdmin
@@ -119,7 +127,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Existentes → armar el patch solo con campos vacíos que el CSV completa.
-    let skipped = 0;
+    let skipped = unique.filter((c) => !existing.has(c.phone) && !allowed(c.phone)).length;
     const pending: { id: string; patch: Record<string, string> }[] = [];
     for (const c of unique) {
       const ex = existing.get(c.phone);
@@ -165,10 +173,12 @@ export async function POST(req: NextRequest) {
   // upsert with ignoreDuplicates returns only the rows actually inserted.
   // La unicidad de contacts es (phone, tenant_id) desde la migración multi-tenant,
   // así que el onConflict y el tenant_id deben ir acordes (antes faltaban → 500).
+  const insertable = rows.filter((c) => allowed(c.phone));
+  if (insertable.length === 0) return NextResponse.json({ imported: 0, skipped: rows.length });
   const { data, error } = await supabaseAdmin
     .from('contacts')
     .upsert(
-      rows.map((c) => {
+      insertable.map((c) => {
         const provincia = inferProvinciaFromPhone(c.phone);
         return {
           phone: c.phone,

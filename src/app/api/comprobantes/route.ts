@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/db';
 import { getSessionAgent } from '@/lib/current-agent';
 import { sendWhatsAppText } from '@/lib/meta/client';
 import { reconcileContactStatus } from '@/lib/contact-status';
+import { liftNegativeOptOutOnRecharge } from '@/lib/campaigns/optouts';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { aplicarCargaComprobante, aplicarPagoComprobante, editarMovimientoComprobante } from '@/lib/caja';
 import { creditPlayer } from '@/lib/casino/client';
@@ -518,6 +519,15 @@ export async function PATCH(request: Request) {
   // El pago manual del agente puede no tener contacto → se omite.
   if (comprobante.contact_id) {
     await reconcileContactStatus(comprobante.contact_id);
+  }
+
+  // Volvió a cargar: se levanta su "no molestar" de BOTÓN NEGATIVO si la marca es
+  // anterior a esta carga (reglas y auditoría en liftNegativeOptOutOnRecharge).
+  // Solo cargas de cliente (no pagos). Nunca tira.
+  if (estado === 'verificado' && comprobante.contact_id && (comprobante.tipo ?? 'carga') === 'carga') {
+    await liftNegativeOptOutOnRecharge({
+      session, contactId: comprobante.contact_id, comprobanteId, cargaCreatedAt: comprobante.created_at,
+    });
   }
 
   // Registro de actividad (al costado; no traba la respuesta).

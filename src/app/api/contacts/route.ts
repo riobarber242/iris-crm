@@ -4,6 +4,7 @@ import { getSessionAgent } from '@/lib/current-agent';
 import { inferProvinciaFromPhone } from '@/lib/phone-province';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { phoneKey } from '@/lib/campaigns/optouts';
+import { removeSuppressions } from '@/lib/campaigns/suppressions';
 import {
   countAudienceOptOuts, listAudienceOptOuts, optedOutAmong, type AudienceBuilder,
 } from '@/lib/campaigns/audience-optouts';
@@ -273,6 +274,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  // Alta a mano: lo quieren de vuelta aunque antes se haya eliminado por inválido.
+  await removeSuppressions(session.tenant_id, [phone]);
+
   await logActivity({
     session,
     action:     ACTIVITY.CONTACT_CREATED,
@@ -360,6 +364,8 @@ export async function PATCH(request: Request) {
   if (!data) {
     return NextResponse.json({ error: 'Contacto no encontrado.' }, { status: 404 });
   }
+
+  if (updates.phone) await removeSuppressions(session.tenant_id, [updates.phone]);
 
   await logActivity({
     session,

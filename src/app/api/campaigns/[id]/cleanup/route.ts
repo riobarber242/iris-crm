@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/db';
 import { getSessionAgent } from '@/lib/current-agent';
 import { ACTIVITY, logActivity } from '@/lib/activity-log';
 import { addOptOuts } from '@/lib/campaigns/optouts';
+import { addSuppressions, removeSuppressions } from '@/lib/campaigns/suppressions';
 import { inCleanupGroup, loadCampaignResults, type CleanupGroup } from '@/lib/campaigns/results';
 
 // POST /api/campaigns/[id]/cleanup
@@ -20,8 +21,11 @@ import { inCleanupGroup, loadCampaignResults, type CleanupGroup } from '@/lib/ca
 //    los limpió) → 409 y el panel vuelve a pedir confirmación con el número nuevo.
 //  · 'optout' → cualquier rol (es reversible). 'delete' → solo admin y agente, mismo
 //    criterio que el borrado masivo por categoría.
-//  · 'delete' también marca "no molestar" ANTES de borrar: si el número se vuelve a
-//    importar, no recibe campañas.
+//  · 'delete' deja el número marcado ANTES de borrar: "no molestar" si dijo que no, o
+//    la lista interna si era inválido (lib/campaigns/suppressions). Así no vuelve a
+//    entrar ni a recibir campañas.
+//  · 'delete' nunca borra a quien tenga comprobantes verificados (cambiaría la
+//    recaudación) ni a un contacto unido a un Telegram: quedan y se informan en `kept`.
 const GROUPS: CleanupGroup[] = ['negativo', 'invalido'];
 const REASON = { negativo: 'boton_negativo', invalido: 'numero_invalido' } as const;
 
@@ -72,13 +76,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     }, { status: 409 });
   }
 
-  // 1) "No molestar" (en las dos acciones).
-  const { error: optErr } = await addOptOuts(
-    session.tenant_id,
-    target.map((cid) => ({ phone: eligible.get(cid)!.phone })),
-    { reason: REASON[group], campaignId: campaign.id, actorId: session.sub ?? null, actorName: session.name ?? null },
-  );
-  if (optErr) return NextResponse.json({ error: `No se pudo marcar "no molestar": ${optErr}` }, { status: 500 });
+  // 1) "No molestar": en las dos acciones, salvo al eliminar números inválidos, que van
+  //    a la lista interna (más abajo, junto con cada lote que se borra).
+  const meta = { campaignId: campaign.id, actorId: session.sub ?? null, actorName: session.name ?? null };
+  const internalMark = action === 'delete' && group === 'invalido';
+  const phones = (ids: string[]) => ids.map((cid) => ({ phone: eligible.get(cid)!.phone }));
+  if (!internalMark) {
+    const { error: optErr } = await addOptOuts(session.tenant_id, phones(target), { reason: REASON[group], ...meta });
+    if (optErr) return NextResponse.json({ error: `No se pudo marcar "no molestar": ${optErr}` }, { status: 500 });
+  }
 
   // 2) Borrado (acotado al tenant). CASCADE → se van también sus mensajes y
   //    comprobantes. El tracking de campañas conserva el phone y su contact_id pasa a
@@ -87,13 +93,20 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   if (action === 'delete') {
     for (let i = 0; i < target.length; i += 200) {
       const slice = target.slice(i, i + 200);
-      const { error, count } = await supabaseAdmin
-        .from('contacts').delete({ count: 'exact' })
-        .eq('tenant_id', session.tenant_id).in('id', slice);
-      if (error) {
-        return NextResponse.json({ error: error.message, deleted }, { status: 500 });
+      if (internalMark) {
+        const { error: supErr } = await addSuppressions(session.tenant_id, phones(slice), meta);
+        if (supErr) return NextResponse.json({ error: `No se pudo eliminar: ${supErr}`, deleted }, { status: 500 });
       }
-      deleted += count ?? 0;
+      const { data: gone, error } = await supabaseAdmin
+        .rpc('fn_delete_contacts_sin_verificados', { p_tenant_id: session.tenant_id, p_ids: slice });
+      const goneIds = new Set((gone ?? []).map((r: { id: string }) => r.id));
+      // Quien no se borró no puede quedar en la lista interna: estaría fuera de las
+      // campañas sin que ninguna pantalla lo muestre.
+      if (internalMark) {
+        await removeSuppressions(session.tenant_id, phones(slice.filter((cid) => !goneIds.has(cid))).map((p) => p.phone));
+      }
+      if (error) return NextResponse.json({ error: error.message, deleted }, { status: 500 });
+      deleted += goneIds.size;
     }
   }
 
@@ -102,8 +115,8 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     action:     action === 'delete' ? 'contact_deleted' : ACTIVITY.CONTACT_OPTOUT,
     objectType: 'campaign',
     objectId:   campaign.id,
-    details:    { bulk: true, campaign_cleanup: true, group, count: target.length, campaign_name: campaign.name },
+    details:    { bulk: true, campaign_cleanup: true, group, count: action === 'delete' ? deleted : target.length, campaign_name: campaign.name },
   });
 
-  return NextResponse.json({ ok: true, action, group, count: target.length, deleted });
+  return NextResponse.json({ ok: true, action, group, count: target.length, deleted, kept: action === 'delete' ? target.length - deleted : 0 });
 }

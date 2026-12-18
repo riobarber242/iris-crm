@@ -49,6 +49,64 @@ export async function loadOptedOutPhones(
   return { phones };
 }
 
+// Levanta el "no molestar" de BOTÓN NEGATIVO cuando el contacto vuelve a cargar.
+// Reglas (todas en fn_lift_optout_boton_negativo, en una sola sentencia):
+//   · solo motivo 'boton_negativo' (las manuales y las de número inválido no se
+//     levantan nunca solas);
+//   · solo si la marca es ANTERIOR a la carga (created_at del comprobante: cuándo
+//     llegó, no cuándo se verificó);
+//   · la fila original se copia a contact_optout_lifts (se puede revertir).
+// Mismo tenant siempre. Además deja el registro en activity_log. Nunca tira: un
+// fallo acá no puede voltear la verificación de la carga.
+export async function liftNegativeOptOutOnRecharge(opts: {
+  session: { tenant_id: string; sub?: string | null; name?: string | null } & Record<string, any>;
+  contactId: string;
+  comprobanteId: string;
+  cargaCreatedAt: string;
+}): Promise<void> {
+  const { session, contactId, comprobanteId, cargaCreatedAt } = opts;
+  try {
+    const { data: contact } = await supabaseAdmin
+      .from('contacts').select('phone')
+      .eq('id', contactId).eq('tenant_id', session.tenant_id).maybeSingle();
+    const key = phoneKey(contact?.phone);
+    if (key.length < 6) return;
+
+    const { data, error } = await supabaseAdmin.rpc('fn_lift_optout_boton_negativo', {
+      p_tenant_id:      session.tenant_id,
+      p_phone:          key,
+      p_before:         cargaCreatedAt,
+      p_contact_id:     contactId,
+      p_comprobante_id: comprobanteId,
+      p_actor_id:       session.sub ?? null,
+      p_actor_name:     session.name ?? null,
+    });
+    if (error) { console.warn('[optouts] No se pudo levantar el no molestar por carga:', error.message); return; }
+
+    const lifted = (data ?? []) as { phone: string; source_campaign_id: string | null; optout_created_at: string }[];
+    if (lifted.length === 0) return;
+    // Import diferido: activity-log importa la sesión y no queremos ciclos acá.
+    const { logActivity, ACTIVITY } = await import('@/lib/activity-log');
+    await logActivity({
+      session: session as any,
+      action:     ACTIVITY.CONTACT_OPTOUT_REMOVED,
+      objectType: 'contact',
+      objectId:   contactId,
+      details: {
+        automatico:         true,
+        motivo:             'carga_verificada',
+        reason_original:    'boton_negativo',
+        comprobante_id:     comprobanteId,
+        carga_created_at:   cargaCreatedAt,
+        optout_created_at:  lifted[0].optout_created_at,
+        source_campaign_id: lifted[0].source_campaign_id,
+      },
+    });
+  } catch (err) {
+    console.warn('[optouts] Excepción levantando el no molestar por carga (ignorada):', err);
+  }
+}
+
 // Marca "no molestar" a una lista de teléfonos. Idempotente: si el teléfono ya
 // estaba marcado se respeta la marca original (motivo y fecha de la primera vez).
 export async function addOptOuts(

@@ -3,6 +3,7 @@ import { sendWhatsAppText, sendWhatsAppTemplate } from '@/lib/meta/client';
 import { insertMessage } from '@/lib/messages';
 import { notifyActiveAgents } from '@/lib/push';
 import { loadOptedOutPhones, phoneKey } from '@/lib/campaigns/optouts';
+import { loadSuppressedPhones } from '@/lib/campaigns/suppressions';
 
 // Núcleo del envío de campañas, extraído de la ruta /api/campaigns/send para que
 // también lo pueda invocar el cron de auto-resume (que no tiene sesión). La ruta
@@ -429,6 +430,14 @@ export async function resolveAudience(
     }
     if (opt.phones.size > 0) contacts = contacts.filter((c: any) => !opt.phones.has(phoneKey(c.phone)));
     optedOut = matched.length - contacts.length;
+
+    // Marca interna de números inválidos eliminados (no es "no molestar", no se
+    // muestra en ningún lado): red de seguridad por si el número volvió a entrar.
+    const sup = await loadSuppressedPhones(tenantId);
+    if ('error' in sup) {
+      return { error: `Error leyendo la marca interna de números inválidos: ${sup.error}`, onFail: 'pausa' };
+    }
+    if (sup.phones.size > 0) contacts = contacts.filter((c: any) => !sup.phones.has(phoneKey(c.phone)));
   }
 
   // Exclusión inteligente: no reenviar a contactos ya contactados por las
