@@ -34,6 +34,8 @@ export const ACTIVITY = {
   CONTACT_MERGE_CONFIRMED:'contact_merge_confirmed',// confirmó que una unión con código es la misma persona. details: merge_id
   CONTACT_INVITED:        'contact_invited',        // armó un link "Invitar a Telegram". details: telegram_account_id
   CONTACT_LINK_REFUSED:   'contact_link_refused',   // llegó un código válido pero no se pudo unir. details: motivo / telegram_contact_id
+  CHANNEL_CONFIGURED:     'channel_configured',     // cargó o quitó el bot del canal de promos, o conectó un canal. details: bot | canal
+  CHANNEL_POST:           'channel_post',           // publicó en el canal de promos. details: estado / canal
   CONFIG_CHANGED:         'config_changed',         // details.key: system_prompt | bot_enabled | offline_mode | …
   BOT_CONFIG_UPDATED:     'bot_config_updated',     // via Iris AI; details guarda los valores ANTERIORES (respaldo)
 

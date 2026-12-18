@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import AdminTenantTelegram from './AdminTenantTelegram';
+import AdminTenantChannel from './AdminTenantChannel';
 
 // Modal admin de gestión de números de WhatsApp de UN cliente (tenant), abierto
 // desde las tarjetas de /admin/tenants. Habla con /api/tenants/[id]/whatsapp-numbers
@@ -369,6 +370,7 @@ export default function AdminTenantNumbersModal({
         )}
 
         <AdminTenantTelegram tenantId={tenant.id} />
+        <AdminTenantChannel tenantId={tenant.id} />
       </div>
     </div>
   );
