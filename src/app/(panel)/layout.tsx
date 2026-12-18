@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { AdminShell } from '@/components/AdminShell';
 import { getSessionAgent } from '@/lib/current-agent';
 import { planForTenant } from '@/lib/plan-guard';
+import { channelStaff } from '@/lib/telegram/channel';
 
 // Layout compartido de todo el panel autenticado. AdminShell (header + sidebar)
 // vive acá UNA sola vez: al navegar entre secciones el shell ya no se desmonta
@@ -16,7 +17,10 @@ export default async function PanelLayout({ children }: { children: ReactNode })
   // otro plan. El de /me sigue mandando despues, para reflejar un cambio de
   // plan sin recargar.
   const session = await getSessionAgent();
-  const plan    = session ? await planForTenant(session.tenant_id) : null;
+  const [plan, channel] = await Promise.all([
+    session ? planForTenant(session.tenant_id) : null,
+    channelStaff(session).catch(() => null), // un fallo acá no puede dejar al panel sin abrir
+  ]);
 
-  return <AdminShell initialPlan={plan}>{children}</AdminShell>;
+  return <AdminShell initialPlan={plan} hasChannel={!!channel}>{children}</AdminShell>;
 }

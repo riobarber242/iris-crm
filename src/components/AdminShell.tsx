@@ -23,6 +23,7 @@ const navLabels: Record<string, string> = {
   fichas:         'Fichas',
   'top-clientes': 'Top Clientes',
   campanas:       'Campañas',
+  canal:          'Canal',
   agentes:        'Operadores',
   tenants:        'Clientes',
   servicios:      'Servicios',
@@ -33,7 +34,7 @@ const navLabels: Record<string, string> = {
 
 const BANNER_H = 80;
 
-export function AdminShell({ children, initialPlan }: { children: ReactNode; initialPlan?: string | null }) {
+export function AdminShell({ children, initialPlan, hasChannel }: { children: ReactNode; initialPlan?: string | null; hasChannel?: boolean }) {
   const pathname = usePathname();
   const { agent, loading, refresh, logout } = useAuth();
   // Plan efectivo: el del servidor (llega ya en el primer render, sin parpadeo)
@@ -67,6 +68,9 @@ export function AdminShell({ children, initialPlan }: { children: ReactNode; ini
     // Agente: todo + Operadores (gestiona los de su tenant). Sin Tenants/Agentes.
     items = ['dashboard', 'conversaciones', 'contactos', 'cargas', 'pagos', 'fichas', 'top-clientes', 'campanas', 'agentes', 'chat-interno', 'mi-bot', 'configuracion'];
   }
+
+  // Canal de promos de Telegram: lo decide el servidor (cliente habilitado + rol).
+  if (hasChannel && agent?.role !== 'operator') items = items.flatMap((i) => (i === 'campanas' ? [i, 'canal'] : [i]));
 
   // Recorte por PLAN, encima del recorte por rol: un cliente Lite no ve las
   // secciones que su plan no incluye (Caja, Operadores, Chat interno, Top
