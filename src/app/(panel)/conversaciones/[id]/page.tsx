@@ -1,6 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { supabaseAdmin } from '@/lib/db';
 import { getSessionAgent } from '@/lib/current-agent';
 import ChatWindow from '@/components/ChatWindow';
@@ -12,7 +13,7 @@ import { hasFeature } from '@/lib/plan';
 async function fetchContact(id: string) {
   const { data, error } = await supabaseAdmin
     .from('contacts')
-    .select('id, name, phone, status, blocked, casino_username, conversation_state, notes, provincia, assigned_agent_id, tenant_id, last_seen_by, last_seen_at, messages(content, created_at, role)')
+    .select('id, name, phone, status, blocked, casino_username, conversation_state, notes, provincia, assigned_agent_id, tenant_id, last_seen_by, last_seen_at, telegram_chat_id, telegram_name, telegram_username, messages(content, created_at, role)')
     .eq('id', id)
     .single();
 
@@ -20,12 +21,14 @@ async function fetchContact(id: string) {
   return data;
 }
 
-// Datos de Telegram del contacto. Se piden aparte, y solo si no tiene teléfono, para no
-// tocar la consulta de las conversaciones de WhatsApp.
-async function fetchTelegram(id: string): Promise<{ name: string | null; username: string | null }> {
+// Un contacto de Telegram que se unió a uno de WhatsApp ya no existe: los links viejos
+// (avisos, pestañas abiertas) llevan al que quedó.
+async function mergedInto(id: string, tenantId: string): Promise<string | null> {
   const { data } = await supabaseAdmin
-    .from('contacts').select('telegram_name, telegram_username').eq('id', id).maybeSingle();
-  return { name: data?.telegram_name ?? null, username: data?.telegram_username ?? null };
+    .from('contact_merges').select('contact_id')
+    .eq('telegram_contact_id', id).eq('tenant_id', tenantId).is('undone_at', null)
+    .order('merged_at', { ascending: false }).limit(1).maybeSingle();
+  return data?.contact_id ?? null;
 }
 
 async function fetchRecargasResumen(contactId: string) {
@@ -47,6 +50,8 @@ export default async function ConversationPage({ params }: any) {
 
   const session = await getSessionAgent();
   const contact = await fetchContact(id);
+  const target  = !contact && session ? await mergedInto(id, session.tenant_id) : null;
+  if (target) redirect(`/conversaciones/${target}`);
 
   // Acceso por TENANT: admin, agente y operador pueden abrir cualquier
   // conversación de su tenant (la asignación es solo una etiqueta, no restringe).
@@ -101,7 +106,11 @@ export default async function ConversationPage({ params }: any) {
         .eq('key', 'casino_deposit_enabled').eq('tenant_id', session.tenant_id).maybeSingle()
     : { data: null };
   const casinoDepositEnabled = casinoFlag?.value === 'true';
-  const telegram = contact.phone === null ? await fetchTelegram(id) : null;
+  // Sin cuentas de Telegram no hay con quién unir: no se ofrece.
+  const { data: tgAccount } = await supabaseAdmin
+    .from('telegram_accounts').select('id').eq('tenant_id', session.tenant_id).limit(1).maybeSingle();
+  const telegram = contact.telegram_chat_id !== null
+    ? { name: contact.telegram_name ?? null, username: contact.telegram_username ?? null } : null;
 
   return (
     <div className="chat-page-fill">
@@ -139,6 +148,7 @@ export default async function ConversationPage({ params }: any) {
           contactId={contact.id}
           phone={contact.phone}
           telegram={telegram}
+          canMerge={!!tgAccount}
           contactName={contact.name ?? null}
           casinoDepositEnabled={casinoDepositEnabled}
           initialCasinoUsername={contact.casino_username}
@@ -157,7 +167,7 @@ export default async function ConversationPage({ params }: any) {
       <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <ChatWindow
           contactId={contact.id}
-          isTelegram={!!telegram}
+          isTelegram={contact.phone === null}
           cajaEnabled={cajaEnabled}
           casinoDepositEnabled={casinoDepositEnabled}
           casinoUsername={contact.casino_username}

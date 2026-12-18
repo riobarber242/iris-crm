@@ -4,8 +4,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from './AuthProvider';
 import { InfoCategorias } from '@/components/ui/InfoCategorias';
 import CasinoCreateUserModal from './CasinoCreateUserModal';
+import MergeContactModal from './MergeContactModal';
 import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { telegramLabel } from '@/lib/telegram/label';
+
+const MERGE_BUTTON: React.CSSProperties = {
+  background: '#e8f4fd', color: '#1a6fa3', fontWeight: 700, border: 'none',
+  borderRadius: '8px', padding: '4px 12px', cursor: 'pointer', fontSize: '12px',
+};
 
 type AgentOption = { id: string; name: string; active: boolean };
 
@@ -47,7 +53,7 @@ const BOT_STATE_LABEL: Record<string, string> = {
 
 
 type OptOutInfo = {
-  reason: 'boton_negativo' | 'numero_invalido' | 'manual';
+  reason: 'boton_negativo' | 'numero_invalido' | 'manual' | 'baja_cliente';
   created_at: string;
   created_by_name: string | null;
   campaign_name: string | null;
@@ -59,7 +65,7 @@ function optOutDetail(o: OptOutInfo): string {
     ? `Dijo que no${o.campaign_name ? ` en ${o.campaign_name}` : ' en una campaña'}`
     : o.reason === 'numero_invalido'
       ? `Número inválido${o.campaign_name ? ` en ${o.campaign_name}` : ''}`
-      : 'Marcado a mano';
+      : o.reason === 'baja_cliente' ? 'Pidió la baja por mensaje' : 'Marcado a mano';
   const fecha = new Date(o.created_at).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' });
   return `${motivo} · ${o.created_by_name ? `por ${o.created_by_name} ` : ''}el ${fecha}`;
 }
@@ -68,6 +74,7 @@ export default function ContactHeader({
   contactId,
   phone,
   telegram,
+  canMerge = false,
   contactName,
   casinoDepositEnabled,
   initialCasinoUsername,
@@ -82,8 +89,10 @@ export default function ContactHeader({
 }: {
   contactId:              string;
   phone:                  string | null;
-  // Solo en contactos de Telegram, que no tienen teléfono, ni bot, ni campañas.
+  // Contactos con Telegram. Sin teléfono es solo de Telegram: no tiene bot ni campañas.
+  // Con teléfono es un WhatsApp unido a un Telegram.
   telegram?:              { name: string | null; username: string | null } | null;
+  canMerge?:              boolean; // el cliente tiene Telegram: se puede unir
   contactName?:           string | null;
   casinoDepositEnabled?:  boolean;
   initialCasinoUsername?: string | null;
@@ -128,6 +137,40 @@ export default function ContactHeader({
 
   const { agent } = useAuth();
   const isAdmin = agent?.role === 'admin';
+
+  // ── Unir WhatsApp y Telegram (api/contacts/merge) ──
+  const telegramOnly = !!telegram && !phone;
+  const merged       = !!telegram && !!phone;
+  const canUndo      = isAdmin || agent?.role === 'agent';
+  const [mergeOpen,  setMergeOpen]  = useState(false);
+  const [merge,      setMerge]      = useState<{ id: string; merged_by_name: string | null; merged_at: string } | null>(null);
+  const [undoing,    setUndoing]    = useState(false);
+  useEffect(() => {
+    setMerge(null);
+    if (!merged) return;
+    let cancelled = false;
+    fetch(`/api/contacts/merge?contactId=${contactId}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (!cancelled) setMerge(d?.merge ?? null); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [contactId, merged]);
+
+  async function undoMerge() {
+    if (!merge || !confirm('¿Deshacer la unión? El chat de Telegram vuelve a ser un contacto aparte, con sus mensajes y sus cargas. Lo de WhatsApp queda acá.')) return;
+    setUndoing(true);
+    try {
+      const res = await fetch('/api/contacts/merge', {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mergeId: merge.id }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || data?.notice) alert(data?.notice ?? data?.error ?? 'No se pudo deshacer.');
+      if (res.ok) { window.location.reload(); return; }
+    } catch {
+      alert('Error de red. Recargá la página para ver si se deshizo.');
+    }
+    setUndoing(false);
+  }
 
   // El admin necesita la lista de operadores para reasignar el chat.
   useEffect(() => {
@@ -188,7 +231,7 @@ export default function ContactHeader({
   }
 
   useEffect(() => {
-    if (telegram) return;
+    if (telegramOnly) return;
     let cancelled = false;
     fetch(`/api/contacts/optout?contactId=${contactId}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
@@ -199,6 +242,7 @@ export default function ContactHeader({
   }, [contactId]);
 
   async function toggleOptOut() {
+    if (optOut?.reason === 'baja_cliente' && !confirm('Esta persona pidió la baja. ¿Quitar igual el "No molestar"? Va a volver a recibir campañas.')) return;
     setOptOutBusy(true);
     try {
       const res = await fetch('/api/contacts/optout', {
@@ -293,7 +337,7 @@ export default function ContactHeader({
     setNotesSaving(false);
   }
 
-  const subtitle = telegram ? telegramLabel(telegram.name, telegram.username) : (phone ?? '');
+  const subtitle = [phone, telegram && telegramLabel(telegram.name, telegram.username)].filter(Boolean).join(' · ');
   const display  = casinoUser || telegram?.name || subtitle;
   const initial  = display.charAt(0).toUpperCase();
   const botLabel = botState ? (BOT_STATE_LABEL[botState] ?? botState) : null;
@@ -583,7 +627,7 @@ export default function ContactHeader({
               )}
 
               {/* Bot state badge + reset */}
-              {telegram ? null : botLabel ? (
+              {telegramOnly ? null : botLabel ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <span style={{
                     background: '#f0f4ff', color: '#3b5bdb',
@@ -639,13 +683,33 @@ export default function ContactHeader({
               }}>
                 {casinoUser ? 'Editar usuario' : '+ Asignar usuario'}
               </button>
-              {!telegram && <button onClick={toggleOptOut} disabled={optOutBusy} title="Solo excluye de las campañas. El bot y el chat siguen igual." style={{
+              {!telegram && canMerge && (
+                <button onClick={() => setMergeOpen(true)} title="Es la misma persona que otro contacto: juntarlos en uno" style={MERGE_BUTTON}>
+                  🔗 Unir con su Telegram
+                </button>
+              )}
+              {telegramOnly && (
+                <button onClick={() => setMergeOpen(true)} title="Es la misma persona que otro contacto: juntarlos en uno" style={MERGE_BUTTON}>
+                  🔗 Unir con su WhatsApp
+                </button>
+              )}
+              {!telegramOnly && <button onClick={toggleOptOut} disabled={optOutBusy} title="Solo excluye de las campañas. El bot y el chat siguen igual." style={{
                 background: optOut ? '#34405e' : '#eef0f5', color: optOut ? '#fff' : '#34405e', fontWeight: 700, border: 'none',
                 borderRadius: '8px', padding: '4px 12px', cursor: optOutBusy ? 'not-allowed' : 'pointer', fontSize: '12px',
                 opacity: optOutBusy ? 0.6 : 1,
               }}>
                 {optOut ? '🔔 Quitar no molestar' : '🔕 No molestar'}
               </button>}
+              {merge && (
+                <p style={{ margin: 0, width: '100%', order: 1, fontSize: '12px', color: '#666' }}>
+                  🔗 WhatsApp y Telegram unidos{merge.merged_by_name ? ` por ${merge.merged_by_name}` : ''} el {new Date(merge.merged_at).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })}
+                  {canUndo && (
+                    <button onClick={undoMerge} disabled={undoing} style={{ background: 'none', border: 'none', padding: '4px 8px', color: '#c0392b', fontWeight: 700, fontSize: '12px', cursor: undoing ? 'not-allowed' : 'pointer' }}>
+                      {undoing ? 'Deshaciendo…' : 'Deshacer'}
+                    </button>
+                  )}
+                </p>
+              )}
               {blocked ? (
                 <button onClick={handleUnblock} style={{
                   background: '#22C55E', color: '#fff', fontWeight: 700, border: 'none',
@@ -678,6 +742,10 @@ export default function ContactHeader({
             if (message) window.dispatchEvent(new CustomEvent('iris:casino-credentials', { detail: { contactId, message } }));
           }}
         />
+      )}
+
+      {mergeOpen && (
+        <MergeContactModal contactId={contactId} targetIsTelegram={!telegram} onClose={() => setMergeOpen(false)} />
       )}
 
       {/* ── Toast de nota nueva (fixed; se cierra solo a los 8 s o con la X) ── */}

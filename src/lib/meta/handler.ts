@@ -13,6 +13,7 @@ import { insertMessage } from '../messages';
 import { logAudioFailure } from '../audio/failures';
 import { fireClickAutoReply } from '../campaigns/click-autoreply-runner';
 import { removeSuppressions } from '../campaigns/suppressions';
+import { isOptOutRequest, markClientOptOut } from '../campaigns/optouts';
 import { planForTenant } from '../plan-guard';
 import { hasFeature } from '../plan';
 import { after } from 'next/server';
@@ -849,6 +850,10 @@ async function processMessage(
     }
   } catch (err) {
     console.error('[webhook] Error inesperado guardando mensaje usuario:', err);
+  }
+
+  if (type === 'text' && isOptOutRequest(text)) {
+    after(markClientOptOut({ tenantId, contactId: contact.id, phone: contact.phone, channel: 'whatsapp' }));
   }
 
   // ── Bot enabled check ──────────────────────────────────────────────────────

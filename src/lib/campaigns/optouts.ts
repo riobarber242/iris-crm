@@ -5,7 +5,8 @@ import { supabaseAdmin } from '@/lib/db';
 // tiene que sobrevivir al borrado del contacto y a un re-import del mismo número.
 // Solo excluye de campañas; el bot y el chat 1 a 1 no lo miran.
 
-export type OptOutReason = 'boton_negativo' | 'numero_invalido' | 'manual';
+// baja_cliente: lo pidió la persona por mensaje. Ninguna carga la levanta; solo se quita a mano.
+export type OptOutReason = 'boton_negativo' | 'numero_invalido' | 'manual' | 'baja_cliente';
 
 // Clave de matcheo: solo dígitos. contacts.phone viene sin '+' desde el webhook,
 // pero el alta manual y el import pueden traerlo con '+' o separadores.
@@ -104,6 +105,38 @@ export async function liftNegativeOptOutOnRecharge(opts: {
     });
   } catch (err) {
     console.warn('[optouts] Excepción levantando el no molestar por carga (ignorada):', err);
+  }
+}
+
+// ¿El cliente está pidiendo la baja? Solo si el mensaje ENTERO es el pedido: "baja" suelta
+// aparece en montones de mensajes que no lo son ("trabaja", "bajame el bono").
+const OPT_OUT_REQUESTS = new Set(['baja', 'stop', 'dar de baja', 'darme de baja']);
+export function isOptOutRequest(text: string | null | undefined): boolean {
+  const clean = String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+  return OPT_OUT_REQUESTS.has(clean);
+}
+
+// El cliente pidió la baja. Pisa la marca que hubiera: si ya había apretado el botón
+// negativo, manda el pedido, que no se levanta con una carga. Nunca tira.
+export async function markClientOptOut(opts: {
+  tenantId: string; contactId: string; phone: string | null | undefined; at?: string; channel: 'whatsapp' | 'telegram';
+}): Promise<void> {
+  const phone = phoneKey(opts.phone);
+  if (phone.length < 6) return;
+  try {
+    const { error } = await supabaseAdmin.from('contact_optouts').upsert({
+      tenant_id: opts.tenantId, phone, reason: 'baja_cliente', source_campaign_id: null,
+      created_by: null, created_by_name: null, created_at: opts.at ?? new Date().toISOString(),
+    }, { onConflict: 'tenant_id,phone' });
+    if (error) { console.error('[optouts] No se pudo guardar la baja pedida por el cliente:', error.message); return; }
+    const { logActivity, ACTIVITY } = await import('@/lib/activity-log');
+    await logActivity({
+      tenantId: opts.tenantId, action: ACTIVITY.CONTACT_OPTOUT, objectType: 'contact', objectId: opts.contactId,
+      details: { reason: 'baja_cliente', automatico: true, canal: opts.channel },
+    });
+  } catch (err) {
+    console.error('[optouts] Excepción guardando la baja (ignorada):', err);
   }
 }
 

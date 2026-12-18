@@ -2,6 +2,7 @@ import { after } from 'next/server';
 import { supabaseAdmin } from '@/lib/db';
 import { insertMessage } from '@/lib/messages';
 import { notifyContactAgents } from '@/lib/push';
+import { isOptOutRequest, markClientOptOut } from '@/lib/campaigns/optouts';
 import { applyBusinessConnection, readTelegramSecret, type TelegramAccount } from './accounts';
 import { fetchTelegramMedia, inboundMedia, logInboundFailure } from './media';
 import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConnection } from './client';
@@ -133,6 +134,12 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
     return 'saliente guardado';
   }
 
+  // Contacto unido a un WhatsApp: la baja vale para su teléfono. Si todavía no está unido,
+  // se aplica al unirlo (api/contacts/merge).
+  if (contact.phone && isOptOutRequest(message.text)) {
+    after(markClientOptOut({ tenantId: account.tenant_id, contactId: contact.id, phone: contact.phone, channel: 'telegram' }));
+  }
+
   after(
     notifyContactAgents(contact.assigned_agent_id ?? null, account.tenant_id, {
       title: `IRIS · Telegram${account.label ? ` · ${account.label}` : ''}`,
@@ -153,7 +160,7 @@ async function isOwnAccount(tenantId: string, chatId: number): Promise<boolean> 
   return !!data?.length;
 }
 
-const CONTACT_COLS = 'id, name, casino_username, telegram_name, telegram_username, assigned_agent_id';
+const CONTACT_COLS = 'id, phone, name, casino_username, telegram_name, telegram_username, assigned_agent_id';
 
 async function findOrCreateContact(tenantId: string, chatId: number, chat: any): Promise<any> {
   const find = async () => {

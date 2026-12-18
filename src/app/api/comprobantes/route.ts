@@ -10,6 +10,8 @@ import { creditPlayer } from '@/lib/casino/client';
 import { resolveCasinoCreds } from '@/lib/casino/account';
 import { AUTO_MSG_FLAG_KEY, AUTO_MSG_TEMPLATE_KEY, AUTO_MSG_DEFAULT_TEMPLATE, renderAutoMsg } from '@/lib/auto-msg';
 import { insertMessage } from '@/lib/messages';
+import { resolveReplyAccount } from '@/lib/channels';
+import { sendTelegramReply } from '@/lib/telegram/send';
 import { broadcastComprobanteChange, broadcastMovimientoChange } from '@/lib/realtime-broadcast';
 import type { SessionPayload } from '@/lib/session';
 import { featureBlocked } from '@/lib/plan-guard';
@@ -544,8 +546,8 @@ export async function PATCH(request: Request) {
   // disparan el mensaje de recarga.
   if (estado === 'verificado' && efectiveMonto && comprobante.tipo !== 'pago' && comprobante.contact_id) {
     const { data: contact, error: contactError } = await supabaseAdmin
-      .from('contacts').select('phone, whatsapp_number_id').eq('id', comprobante.contact_id).eq('tenant_id', session.tenant_id).single();
-    if (!contactError && contact?.phone) {
+      .from('contacts').select('id, phone, whatsapp_number_id, telegram_chat_id').eq('id', comprobante.contact_id).eq('tenant_id', session.tenant_id).single();
+    if (!contactError && contact) {
       // Auto-notificación (flag on/off + template editable). Default: activado,
       // con el texto histórico. Una sola query trae flag y template.
       const { data: settingRows } = await supabaseAdmin
@@ -563,6 +565,18 @@ export async function PATCH(request: Request) {
         // await: en serverless, un fire-and-forget no await-eado puede no
         // completarse porque el runtime suspende la instancia al retornar.
         try {
+          // Sale por donde mandó el comprobante: su WhatsApp o esa cuenta de Telegram.
+          const accountId = await noticeAccount(session.tenant_id, contact, comprobante.source_message_id);
+          if (accountId) {
+            const { data: saved } = await insertMessage({
+              contact_id: contact.id, role: 'human', content: msg, tenant_id: session.tenant_id,
+              channel: 'telegram', telegram_account_id: accountId,
+            });
+            if (saved) {
+              await sendTelegramReply({ tenantId: session.tenant_id, contactId: contact.id, accountId, messageId: saved.id, payload: { text: msg } });
+            }
+            return NextResponse.json(data);
+          }
           const wamid = await sendWhatsAppText(contact.phone, msg, session.tenant_id, contact.whatsapp_number_id);
           // Registrar el aviso en el chat (mismo patrón que campañas: mensaje
           // 'human' enviado por el sistema, sin atribución a un agente).
@@ -581,14 +595,32 @@ export async function PATCH(request: Request) {
             status:     'sent',
             whatsapp_message_id: wamid,
           });
-        } catch {
-          console.warn('[comprobantes] Auto-notificación WA falló (posible ventana 24h)');
+        } catch (err) {
+          console.warn('[comprobantes] Auto-notificación falló (posible ventana 24h):', (err as Error)?.message);
         }
       }
     }
   }
 
   return NextResponse.json(data);
+}
+
+// Cuenta de Telegram por la que va el aviso de recarga; null = WhatsApp. Sin mensaje de
+// origen (comprobante cargado a mano) va por donde escribió el cliente por última vez.
+async function noticeAccount(
+  tenantId: string,
+  contact: { id: string; phone: string | null; whatsapp_number_id: string | null; telegram_chat_id: number | null },
+  sourceMessageId: string | null | undefined,
+): Promise<string | null> {
+  if (contact.telegram_chat_id === null) return null;
+  if (sourceMessageId) {
+    const { data: source } = await supabaseAdmin
+      .from('messages').select('channel, telegram_account_id')
+      .eq('id', sourceMessageId).eq('tenant_id', tenantId).maybeSingle();
+    if (source?.channel === 'whatsapp') return null;
+    if (source?.telegram_account_id) return source.telegram_account_id;
+  }
+  return resolveReplyAccount(tenantId, contact, undefined);
 }
 
 // DELETE /api/comprobantes?id=<uuid> — borra un comprobante del tenant.

@@ -93,6 +93,7 @@ const OPTOUT_REASON: Record<string, string> = {
   boton_negativo:  'Botón negativo',
   numero_invalido: 'Número inválido',
   manual:          'Manual',
+  baja_cliente:    'Pidió la baja',
 };
 
 // Paginación del picker individual: filas por página del endpoint paginado
