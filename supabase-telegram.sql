@@ -1,3 +1,4 @@
+-- OJO: después de supabase-telegram-cuentas.sql NO volver a correr este archivo (pisaría lo nuevo).
 -- IRIS CRM — Telegram (Etapa 1: solo texto). Correr ENTERO en Supabase → SQL Editor,
 -- ANTES de deployar el código. Es idempotente: se puede correr más de una vez.
 --

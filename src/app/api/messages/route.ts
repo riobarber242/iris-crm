@@ -7,6 +7,7 @@ import { checkRateLimit } from '@/lib/ratelimit';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { insertMessage } from '@/lib/messages';
 import { sendTelegramReply } from '@/lib/telegram/send';
+import { ChannelError, resolveReplyAccount } from '@/lib/channels';
 
 // Acceso por TENANT: admin, agente y operador acceden a cualquier contacto de
 // su tenant (la asignación no restringe). Devuelve null si tiene acceso, o una
@@ -131,13 +132,22 @@ export async function POST(request: Request) {
 
     const { data: contact, error: contactError } = await supabaseAdmin
       .from('contacts')
-      .select('phone, whatsapp_number_id')
+      .select('id, phone, whatsapp_number_id, telegram_chat_id')
       .eq('id', contactId)
       .eq('tenant_id', session.tenant_id)
       .single();
 
     if (contactError || !contact) {
       return new NextResponse('No se encontró el contacto', { status: 404 });
+    }
+
+    // Cuenta de Telegram por la que sale; null = WhatsApp. Si no se puede, no se guarda nada.
+    let accountId: string | null;
+    try {
+      accountId = await resolveReplyAccount(session.tenant_id, contact, body.via);
+    } catch (err) {
+      if (err instanceof ChannelError) return new NextResponse(err.message, { status: 409 });
+      throw err;
     }
 
     // Autor del mensaje (de la sesión, no del cliente): id + nombre + rol, como
@@ -150,6 +160,7 @@ export async function POST(request: Request) {
       agent_name: session?.name ?? null,
       agent_role: session?.role ?? null,
       tenant_id:  session.tenant_id,
+      ...(accountId ? { channel: 'telegram', telegram_account_id: accountId } : {}),
     };
     let { data: inserted, error: insertError } = await insertMessage(messageRow);
 
@@ -170,9 +181,8 @@ export async function POST(request: Request) {
     // para mostrarlo en el chat en vez de un error genérico.
     let failureReason: string | null = null;
     try {
-      if (contact.phone === null) {
-        // Sin teléfono = contacto de Telegram (lo garantiza contacts_channel_check).
-        await sendTelegramReply({ tenantId: session.tenant_id, contactId, messageId: inserted.id, payload: { text: String(content) } });
+      if (accountId) {
+        await sendTelegramReply({ tenantId: session.tenant_id, contactId, accountId, messageId: inserted.id, payload: { text: String(content) } });
       } else {
         const wamid = await sendWhatsAppText(contact.phone, content, session.tenant_id, contact.whatsapp_number_id);
         if (inserted?.id) {

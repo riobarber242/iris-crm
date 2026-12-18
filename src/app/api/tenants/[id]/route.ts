@@ -6,7 +6,7 @@ import { PLANS } from '@/lib/plan';
 
 const TENANT_FIELDS =
   'id, name, whatsapp_phone_id, whatsapp_waba_id, whatsapp_display_number, created_at, ' +
-  'plan, status, monthly_amount, trial_ends_at, paid_until, skin, notes, max_whatsapp_numbers';
+  'plan, status, monthly_amount, trial_ends_at, paid_until, skin, notes, max_whatsapp_numbers, max_telegram_accounts';
 
 const MAX_PROMPT = 4000;
 
@@ -84,6 +84,13 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       return NextResponse.json({ error: 'El cupo de números debe ser un entero ≥ 1' }, { status: 400 });
     }
     updates.max_whatsapp_numbers = n;
+  }
+  if (body.max_telegram_accounts !== undefined) {
+    const n = Math.trunc(Number(body.max_telegram_accounts));
+    if (!Number.isFinite(n) || n < 0) {
+      return NextResponse.json({ error: 'El cupo de cuentas de Telegram debe ser un entero ≥ 0' }, { status: 400 });
+    }
+    updates.max_telegram_accounts = n;
   }
 
   // ── 2. system_prompt (tabla settings, por tenant) ─────────────────────────

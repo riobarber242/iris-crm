@@ -6,6 +6,7 @@ export type ClientAudioFailure = {
   contactId: string;
   stage: 'grabacion' | 'red' | 'respuesta';
   message: string;
+  channel?: 'telegram';
   httpStatus?: number;
   mime?: string;
   size?: number;

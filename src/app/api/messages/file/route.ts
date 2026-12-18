@@ -5,6 +5,7 @@ import { sendWhatsAppDocument } from '@/lib/meta/client';
 import { motivoDeFallo } from '@/lib/meta-error';
 import { insertMessage } from '@/lib/messages';
 import { sendTelegramMedia } from '@/lib/telegram/send';
+import { ChannelError, resolveReplyAccount } from '@/lib/channels';
 import { logAudioFailure, type AudioFailure } from '@/lib/audio/failures';
 import { fileProblem, fileType, MAX_FILE_CAPTION } from '@/lib/chat-files';
 
@@ -33,10 +34,10 @@ export async function POST(req: NextRequest) {
     }
 
     const { data: contact, error: contactError } = await supabaseAdmin
-      .from('contacts').select('phone, whatsapp_number_id').eq('id', contactId).eq('tenant_id', tenantId).maybeSingle();
+      .from('contacts').select('id, phone, whatsapp_number_id, telegram_chat_id').eq('id', contactId).eq('tenant_id', tenantId).maybeSingle();
     if (contactError) return NextResponse.json({ error: 'No se pudo leer el contacto en la base. Reintentá.' }, { status: 500 });
     if (!contact) return NextResponse.json({ error: 'Contacto no encontrado.' }, { status: 404 });
-    const isTelegram = contact.phone === null; // sin teléfono = contacto de Telegram
+    const accountId = await resolveReplyAccount(tenantId, contact, body.via); // null = WhatsApp
 
     // Se baja también para WhatsApp: confirma que la subida terminó y cuánto pesa de verdad.
     const storage = supabaseAdmin.storage.from('comprobantes');
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
       console.error('[messages/file] No se pudo leer lo subido:', downloadError?.message);
       return NextResponse.json({ error: 'El archivo no terminó de subir. Volvé a adjuntarlo.' }, { status: 400 });
     }
-    const problem = fileProblem(filename, blob.size, isTelegram);
+    const problem = fileProblem(filename, blob.size, !!accountId);
     if (problem) return NextResponse.json({ error: problem }, { status: 400 });
 
     const { mime } = fileType(filename);
@@ -56,9 +57,9 @@ export async function POST(req: NextRequest) {
       media_type: 'document', mime, size_bytes: blob.size, user_agent: req.headers.get('user-agent'), ...f,
     });
 
-    if (isTelegram) {
+    if (accountId) {
       const { saved, unsaved, failure } = await sendTelegramMedia({
-        session, contactId, type: 'document', content,
+        session, contactId, accountId, type: 'document', content,
         payload: { document: Buffer.from(await blob.arrayBuffer()), filename, mime, caption },
       });
       if (unsaved || failure) {
@@ -100,6 +101,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json(saved, { status: 201 });
   } catch (err) {
+    if (err instanceof ChannelError) return NextResponse.json({ error: err.message }, { status: 409 });
     console.error('[messages/file POST] Error inesperado:', err);
     return NextResponse.json({ error: 'Error interno enviando el archivo. Fijate si aparece en el chat antes de reintentar.' }, { status: 500 });
   }

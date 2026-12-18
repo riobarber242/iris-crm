@@ -31,7 +31,7 @@ export async function POST(req: NextRequest) {
   const ok = await logAudioFailure({
     tenant_id: session.tenant_id,
     contact_id: contact.id,
-    ...(contact.phone === null ? { channel: 'telegram' as const } : {}),
+    ...(contact.phone === null || body.channel === 'telegram' ? { channel: 'telegram' as const } : {}),
     agent_id: session.sub,
     agent_name: session.name,
     stage,

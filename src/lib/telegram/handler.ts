@@ -90,6 +90,8 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
   // Eco de lo que IRIS mandó por este mismo bot: ya está en el chat.
   if (message.sender_business_bot && Number(message.sender_business_bot.id) === Number(account.bot_id)) return 'eco de IRIS';
 
+  if (await isOwnAccount(account.tenant_id, chatId)) return 'chat entre cuentas del cliente';
+
   const contact = await findOrCreateContact(account.tenant_id, chatId, chat);
 
   // Saludo/ausencia automáticos de Telegram: van como 'assistant' para que la
@@ -102,6 +104,8 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
     role:                 !outgoing ? 'user' : automatic ? 'assistant' : 'human',
     content,
     type:                 media?.type ?? 'text',
+    channel:              'telegram',
+    telegram_account_id:  account.id,
     telegram_message_key: key,
     ...(outgoing ? { status: 'sent' } : {}),
     ...(outgoing && !automatic ? { agent_name: 'Desde el celular' } : {}),
@@ -131,13 +135,22 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
 
   after(
     notifyContactAgents(contact.assigned_agent_id ?? null, account.tenant_id, {
-      title: 'IRIS · Telegram',
+      title: `IRIS · Telegram${account.label ? ` · ${account.label}` : ''}`,
       body:  `${contact.casino_username || contact.name || contact.telegram_name || 'Cliente'}: ${(media?.label ?? content).slice(0, 120)}`,
       url:   `/conversaciones/${contact.id}`,
       kind:  'conversation',
     }).catch((err) => console.warn('[telegram] push falló (ignorado):', err?.message ?? err)),
   );
   return 'entrante guardado';
+}
+
+// Dos cuentas del mismo cliente hablando entre sí: ninguna es un cliente.
+async function isOwnAccount(tenantId: string, chatId: number): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('telegram_accounts').select('id')
+    .eq('tenant_id', tenantId).eq('business_user_id', chatId).is('removed_at', null).limit(1);
+  if (error) throw new Error(`No se pudieron leer las cuentas de Telegram: ${error.message}`);
+  return !!data?.length;
 }
 
 const CONTACT_COLS = 'id, name, casino_username, telegram_name, telegram_username, assigned_agent_id';

@@ -17,6 +17,8 @@ import { searchEmojisEs } from '@/lib/emoji-es';
 import PdfPreview from '@/components/PdfPreview';
 import { renderWithName, type ChatTemplate } from '@/lib/chat-templates';
 import CasinoCreateUserModal from '@/components/CasinoCreateUserModal';
+import { ChannelBadge } from '@/components/ui/ChannelBadge';
+import type { ChannelOption, Line } from '@/lib/channels';
 
 // Detecta el error de "ventana de 24h" de Meta (texto o código 131047) para
 // ofrecer el envío por plantilla.
@@ -46,7 +48,18 @@ type Message = {
   reply_to_wamid?: string | null;
   reply_to_preview?: string | null;
   telegram_message_key?: string | null;
+  // Por dónde pasó: canal + número o cuenta (null en los WhatsApp viejos).
+  channel?: string | null;
+  telegram_account_id?: string | null;
+  whatsapp_number_id?: string | null;
 };
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Por dónde entró o salió un mensaje, como `via` de /api/channels.
+function viaOf(m: Message): string | null {
+  return m.channel === 'telegram' ? m.telegram_account_id ?? null : 'whatsapp';
+}
 
 // Etiqueta de rol para la firma de mensajes manuales (ej: "jessica · operador").
 const ROLE_LABEL: Record<string, string> = {
@@ -275,12 +288,12 @@ function formatSize(bytes: number) {
 
 // Sube un archivo del chat a Storage y devuelve su ruta. Si falla, tira un Error con el
 // motivo listo para mostrar.
-async function uploadChatFile(file: File, contactId: string): Promise<string> {
+async function uploadChatFile(file: File, contactId: string, via: string | null): Promise<string> {
   const offline = 'No se pudo subir el archivo y no se envió. Revisá tu conexión y reintentá.';
   const res = await fetchWithTimeout('/api/messages/file/upload', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ contactId, filename: file.name, size: file.size }),
+    body: JSON.stringify({ contactId, filename: file.name, size: file.size, via: via ?? undefined }),
   }).catch(() => { throw new Error(offline); });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data?.path) throw new Error(data?.error || offline);
@@ -356,7 +369,7 @@ type ListHandlers = {
 
 interface MessageListProps {
   rows: Row[];
-  isTelegram: boolean;
+  labels: Map<string, string>; // id de número o cuenta → etiqueta
   cajaEnabled: boolean;
   canEdit: boolean;
   canDelete: boolean;
@@ -373,7 +386,7 @@ interface MessageListProps {
 }
 
 const MessageList = React.memo(function MessageList({
-  rows, isTelegram, cajaEnabled, canEdit, canDelete, editingId, editingContent, savingEdit,
+  rows, labels, cajaEnabled, canEdit, canDelete, editingId, editingContent, savingEdit,
   deletingMessageId, verifSentIds, verifSendingId, reactBarFor, reactBarDir,
   reactBarLeaveTimer, h,
 }: MessageListProps) {
@@ -394,6 +407,7 @@ const MessageList = React.memo(function MessageList({
           </div>
         );
       }
+      const isTelegram = m.channel === 'telegram';
       const isBot   = m.role === 'assistant';
       const isHuman = m.role === 'human';
       // Etiqueta superior solo para bot y cliente; el humano lleva firma abajo.
@@ -649,7 +663,8 @@ const MessageList = React.memo(function MessageList({
           {/* Hora + ticks (ticks solo en salientes) */}
           <p style={{ margin: '6px 0 0 0', fontSize: '11px', opacity: 0.5, display: 'flex', alignItems: 'center', gap: '5px', justifyContent: isBot || isHuman ? 'flex-end' : 'flex-start' }}
              title={fullDate}>
-            {m.created_at && <span>{rel}</span>}
+            <ChannelBadge telegram={isTelegram} size={12} label={labels.get((isTelegram ? m.telegram_account_id : m.whatsapp_number_id) ?? '')} />
+            {m.created_at && <span style={{ flexShrink: 0 }}>· {rel}</span>}
             {(isBot || isHuman) && <Ticks status={m.status} motivo={motivoFallo} />}
             {/* Acciones de mensaje fallido: reintentar texto libre o usar plantilla. */}
             {isHuman && m.status === 'failed' && (
@@ -784,6 +799,50 @@ const MessageList = React.memo(function MessageList({
 });
 
 
+// Renglón "Respondés por…" arriba del casillero. Con una sola opción es solo la etiqueta.
+// Avisa si el cliente escribió último por otro lado y si ya venció la ventana de 24 h.
+function ReplyChannel({ options, current, onChange }: {
+  options: ChannelOption[]; current: ChannelOption; onChange: (o: ChannelOption) => void;
+}) {
+  const telegram = current.channel === 'telegram';
+  const latest = options[0];
+  const expired = !current.last_user_at || Date.now() - new Date(current.last_user_at).getTime() > DAY_MS;
+  const name = (o: ChannelOption) => {
+    const channel = o.channel === 'telegram' ? 'Telegram' : 'WhatsApp';
+    return `${o.label === channel ? channel : `${channel} · ${o.label}`}${o.removed ? ' (quitada)' : ''}`;
+  };
+
+  const warnings: string[] = [];
+  if (current.via !== latest.via) warnings.push(`El último mensaje del cliente llegó por ${name(latest)}.`);
+  if (current.removed) warnings.push('Esta cuenta se quitó de IRIS: no se puede responder por acá.');
+  else if (expired && telegram) warnings.push('Pasaron más de 24 h desde su último mensaje a esta cuenta: Telegram no deja responder desde IRIS.');
+  else if (expired && options.length > 1) warnings.push('Pasaron más de 24 h desde su último mensaje de WhatsApp: hace falta una plantilla.');
+
+  return (
+    <div style={{ padding: '6px 12px 0', fontSize: '12px', color: '#666' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+        <span style={{ flexShrink: 0 }}>Respondés por</span>
+        {options.length > 1 ? (
+          <>
+            <ChannelBadge telegram={telegram} />
+            <select
+              aria-label="Canal para responder"
+              value={current.via}
+              onChange={(e) => { const o = options.find((x) => x.via === e.target.value); if (o) onChange(o); }}
+              style={{ minWidth: 0, maxWidth: '100%', border: '1px solid #ddd', borderRadius: '8px', background: '#fff', padding: '4px 6px', fontSize: '12px', fontWeight: 700, color: '#1a1a1a' }}
+            >
+              {options.map((o) => <option key={o.via} value={o.via} disabled={o.removed}>{name(o)}</option>)}
+            </select>
+          </>
+        ) : (
+          <b style={{ color: '#1a1a1a', minWidth: 0, display: 'inline-flex' }}><ChannelBadge telegram={telegram} label={current.label} /></b>
+        )}
+      </div>
+      {warnings.map((w) => <p key={w} style={{ margin: '3px 0 0', color: '#b45309', fontWeight: 600 }}>{w}</p>)}
+    </div>
+  );
+}
+
 // Reemplaza el mensaje optimista `temp` por el guardado y deduplica por id.
 // Evita el doble mensaje cuando el evento realtime de Supabase ya appendeó la
 // misma fila antes de que volviera la respuesta del POST (race condition).
@@ -879,6 +938,55 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
       .catch(() => { if (!cancelled) setTemplatesErr(true); });
     return () => { cancelled = true; };
   }, [showTemplates, contactId]);
+
+  // ── Por dónde sale la respuesta ──────────────────────────────────────────
+  // Arranca en el canal del último mensaje del cliente (options[0]) y vuelve a él cuando
+  // el cliente escribe por otro, salvo que haya algo a medio escribir o adjuntar.
+  // via null = todavía no cargó: el servidor elige con la misma regla.
+  const [options, setOptions] = useState<ChannelOption[]>([]);
+  const [lines,   setLines]   = useState<Line[]>([]);
+  const [via,     setVia]     = useState<string | null>(null);
+  const draftRef = useRef(false); // hay un adjunto o un audio en curso
+  const labels  = useMemo(() => new Map(lines.map((l) => [l.id, l.label])), [lines]);
+  const current = options.find((o) => o.via === via) ?? null;
+  const toTelegram = current ? current.channel === 'telegram' : isTelegram;
+
+  useEffect(() => { setOptions([]); setVia(null); }, [contactId]);
+
+  const lastUserId = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user' && messages[i].id) return messages[i].id;
+    return null;
+  }, [messages]);
+  useEffect(() => {
+    let cancelled = false;
+    fetchWithTimeout(`/api/channels?contactId=${contactId}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !Array.isArray(d?.options)) return;
+        setLines(d.lines ?? []);
+        setOptions(d.options);
+        const busy = draftRef.current || !!composerRef.current?.getText().trim();
+        setVia((prev) => (prev && busy ? prev : d.options[0]?.via ?? null));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [contactId, lastUserId]);
+
+  // Con algo adjunto se vuelve a revisar el archivo, porque cada canal acepta otros. Si no
+  // va, no se cambia.
+  function changeVia(next: ChannelOption) {
+    const file = imageFile ?? attachedFile;
+    if (file && !takeFile(file, next.channel === 'telegram')) return;
+    if (!file) setSendError(null);
+    setVia(next.via);
+  }
+
+  // Datos del canal para la burbuja que se muestra mientras se envía.
+  function channelFields(v: string | null): Partial<Message> {
+    const o = options.find((x) => x.via === v);
+    if (!o) return { channel: isTelegram ? 'telegram' : 'whatsapp' };
+    return o.channel === 'telegram' ? { channel: 'telegram', telegram_account_id: o.via } : { channel: 'whatsapp' };
+  }
 
   // Image state
   const [imageFile, setImageFile] = useState<File | null>(null);
@@ -1305,13 +1413,19 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
     const file = e.target.files?.[0] ?? null;
     e.target.value = '';
     if (!file) return;
-    const photo = goesAsPhoto(file.type, isTelegram);
-    const problem = photo ? null : fileProblem(file.name, file.size, isTelegram);
+    takeFile(file, toTelegram);
+  }
+
+  // false = ese canal no acepta el archivo (y ya se mostró por qué).
+  function takeFile(file: File, telegram: boolean): boolean {
+    const photo = goesAsPhoto(file.type, telegram);
+    const problem = photo ? null : fileProblem(file.name, file.size, telegram);
     setSendError(problem);
-    if (problem) return;
-    if (photo) return acceptImageFile(file);
+    if (problem) return false;
+    if (photo) { acceptImageFile(file); return true; }
     clearAudio(); clearImage();
     setAttachedFile(file);
+    return true;
   }
 
   // Pegar (Ctrl+V) una imagen del portapapeles en el chat: muestra la vista
@@ -1418,17 +1532,17 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
   }
 
   // Núcleo del envío de texto, reutilizable por el botón y por "Reintentar".
-  async function sendText(content: string) {
+  async function sendText(content: string, to: string | null = via) {
     setSendError(null);
     setLoading(true);
     setCooldown(true);
-    const temp: Message = { role: 'human', content, status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url };
+    const temp: Message = { role: 'human', content, status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url, ...channelFields(to) };
     setMessages((m) => [...m, temp]);
     try {
       const res = await fetchWithTimeout('/api/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contactId, content }),
+        body: JSON.stringify({ contactId, content, via: to ?? undefined }),
       });
       let saved: Message | null = null;
       if (res.ok) {
@@ -1456,7 +1570,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
     if (loading || cooldown) return;
     if (parseMedia(failed.content)) return;
     setMessages((m) => m.filter((x) => x !== failed));
-    await sendText(failed.content);
+    await sendText(failed.content, viaOf(failed) ?? via); // por donde había salido
   }
 
   // Elimina un mensaje (tachito). Pide confirmación y lo saca del estado local.
@@ -1553,17 +1667,19 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
     setImageFile(null); setImagePreview(null); composerRef.current?.clear();
     setLoading(true); setCooldown(true);
     const tempContent = JSON.stringify({ _type: 'image', url: preview ?? '', caption });
-    const temp: Message = { role: 'human', content: tempContent, status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url };
+    const temp: Message = { role: 'human', content: tempContent, status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url, ...channelFields(via) };
     setMessages((m) => [...m, temp]);
     const form = new FormData();
     form.append('file', imageFile);
     form.append('contactId', contactId);
     form.append('caption', caption);
+    if (via) form.append('via', via);
     setSendError(null);
     try {
       const res = await fetchWithTimeout('/api/messages/image', { method: 'POST', body: form }, 30000);
-      const saved = (res.ok || res.status === 207) ? await res.json() : null;
-      if (!saved || saved.status === 'failed') setSendError((saved as any)?.error || 'No se pudo enviar la imagen. Volvé a adjuntarla y reintentá.');
+      const data = await res.json().catch(() => null);
+      const saved = res.ok ? data : null;
+      if (!saved || saved.status === 'failed') setSendError(data?.error || 'No se pudo enviar la imagen. Volvé a adjuntarla y reintentá.');
       setMessages((m) => reconcileSent(m, temp, saved));
     } catch {
       setSendError('No se pudo enviar la imagen. Revisá tu conexión y reintentá.');
@@ -1585,14 +1701,14 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
     setLoading(true); setCooldown(true); setSendError(null);
     const preview = URL.createObjectURL(file);
     const temp: Message = {
-      role: 'human', status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url,
+      role: 'human', status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url, ...channelFields(via),
       content: JSON.stringify({ _type: 'document', url: preview, filename: file.name, mime: fileType(file.name).mime, caption }),
     };
     setMessages((m) => [...m, temp]);
 
     let path: string | null = null;
     try {
-      path = await uploadChatFile(file, contactId);
+      path = await uploadChatFile(file, contactId, via);
     } catch (err) {
       setSendError((err as Error).message);
       setMessages((m) => m.filter((msg) => msg !== temp));
@@ -1604,7 +1720,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
         const res = await fetchWithTimeout('/api/messages/file', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contactId, path, filename: file.name, caption }),
+          body: JSON.stringify({ contactId, path, filename: file.name, caption, via: via ?? undefined }),
         }, 60000);
         const data = await res.json().catch(() => null);
         const saved = res.ok ? data : null;
@@ -1629,12 +1745,14 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
     setAudioBlob(null); setAudioPreviewUrl(null);
     setLoading(true); setCooldown(true);
     const tempContent = JSON.stringify({ _type: 'audio', url: preview ?? '' });
-    const temp: Message = { role: 'human', content: tempContent, status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url };
+    const temp: Message = { role: 'human', content: tempContent, status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url, ...channelFields(via) };
+    const failChannel = toTelegram ? { channel: 'telegram' as const } : {};
     setMessages((m) => [...m, temp]);
     const form = new FormData();
     const ext = blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : blob.type.includes('mpeg') ? 'mp3' : 'webm';
     form.append('file', blob, `audio.${ext}`);
     form.append('contactId', contactId);
+    if (via) form.append('via', via);
     setSendError(null);
     try {
       const res = await fetchWithTimeout('/api/messages/audio', { method: 'POST', body: form }, 30000);
@@ -1649,7 +1767,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
       // Nuestra ruta siempre responde JSON y registra sus propias fallas. Si no hay
       // JSON, cortó la plataforma (413, 504…); el 401 tampoco llega a registrarse.
       if (!data || res.status === 401) {
-        reportAudioFailure({ contactId, stage: 'respuesta', httpStatus: res.status, message: data?.error ?? `Respuesta HTTP ${res.status} sin JSON`, mime: blob.type, size: blob.size });
+        reportAudioFailure({ contactId, ...failChannel, stage: 'respuesta', httpStatus: res.status, message: data?.error ?? `Respuesta HTTP ${res.status} sin JSON`, mime: blob.type, size: blob.size });
       }
       setMessages((m) => reconcileSent(m, temp, saved));
     } catch (err: any) {
@@ -1657,7 +1775,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
       setSendError(timeout
         ? 'El audio tardó más de 30 segundos en enviarse. Fijate si aparece en el chat antes de reintentar.'
         : 'No se pudo enviar el audio: falló la conexión con el servidor. Revisá tu internet y reintentá.');
-      reportAudioFailure({ contactId, stage: 'red', message: timeout ? 'Timeout de 30 s' : `${err?.name ?? 'Error'}: ${err?.message ?? err}`, mime: blob.type, size: blob.size });
+      reportAudioFailure({ contactId, ...failChannel, stage: 'red', message: timeout ? 'Timeout de 30 s' : `${err?.name ?? 'Error'}: ${err?.message ?? err}`, mime: blob.type, size: blob.size });
       setMessages((m) => m.map((msg) => msg === temp ? { ...msg, status: 'failed' } : msg));
     }
     if (preview) URL.revokeObjectURL(preview);
@@ -1702,6 +1820,8 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
   function cancelLongPress() {
     if (longPressRef.current) { clearTimeout(longPressRef.current); longPressRef.current = null; }
   }
+
+  useEffect(() => { draftRef.current = !!(imageFile || attachedFile || audioBlob || isRecording); });
 
   // Habilita el botón de enviar AUDIO grabado (rama audioBlob del composer). El
   // texto ya no vive acá: el envío de texto/imagen lo gobierna <Composer/> con su
@@ -1803,7 +1923,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
         )}
         <MessageList
           rows={rows}
-          isTelegram={isTelegram}
+          labels={labels}
           cajaEnabled={cajaEnabled}
           canEdit={canEdit}
           canDelete={canDelete}
@@ -1956,14 +2076,14 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
         )}
 
         {/* Hidden file inputs */}
-        <input ref={fileInputRef} type="file" accept={isTelegram ? undefined : WHATSAPP_ACCEPT} style={{ display: 'none' }} onChange={handleFileChange} />
+        <input ref={fileInputRef} type="file" accept={toTelegram ? undefined : WHATSAPP_ACCEPT} style={{ display: 'none' }} onChange={handleFileChange} />
         <input ref={audioInputRef} type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleAudioFileChange} />
 
         {/* Error de envío visible (A3) */}
         {sendError && (
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: '#FDECEA', color: '#B71C1C', borderRadius: '12px', padding: '10px 14px', marginBottom: '10px', fontSize: '13px', flexWrap: 'wrap' }}>
             <span style={{ flex: 1, minWidth: '160px' }}>⚠ {sendError}</span>
-            {!isTelegram && is24hWindowError(sendError) && (
+            {!/telegram/i.test(sendError) && is24hWindowError(sendError) && (
               <button
                 type="button"
                 onClick={() => setShowTemplates(true)}
@@ -1975,6 +2095,8 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
             <button type="button" onClick={() => setSendError(null)} aria-label="Cerrar" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#B71C1C', fontSize: '18px', lineHeight: 1, padding: '2px' }}>×</button>
           </div>
         )}
+
+        {current && <ReplyChannel options={options} current={current} onChange={changeVia} />}
 
         <form onSubmit={handleSend} className="chat-input-row" style={{ display: 'flex', alignItems: 'flex-end', gap: '6px', background: '#fff', borderTop: '1px solid #eee', padding: '8px 12px' }}>
 

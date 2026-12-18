@@ -16,6 +16,9 @@ export async function GET(request: Request) {
   // Filtro "No leídos". La RPC aplica un pre-filtro conservador y el cliente
   // termina con classifyPending (ver la NOTA en supabase-conversations-list-paginado.sql).
   const unreadOnly = url.searchParams.get('unread') === '1';
+  // Filtro por canal ('whatsapp' | 'telegram') o por un número o cuenta en particular.
+  const channel = url.searchParams.get('channel');
+  const lineId  = url.searchParams.get('line');
   // Paginación keyset: cursor = (created_at, id) del último item de la página previa.
   const before   = url.searchParams.get('before');   // ISO created_at del último mensaje
   const beforeId = url.searchParams.get('beforeId'); // uuid, desempate del cursor
@@ -47,6 +50,8 @@ export async function GET(request: Request) {
     p_limit:       limit,
     p_before_at:   before   || null,
     p_before_id:   beforeId || null,
+    ...(channel ? { p_channel: channel } : {}),
+    ...(lineId ? { p_line_id: lineId } : {}),
   });
   if (error) {
     return new NextResponse(error.message, { status: 500 });

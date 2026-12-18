@@ -4,6 +4,7 @@ import { getSessionAgent } from '@/lib/current-agent';
 import { sendWhatsAppImage } from '@/lib/meta/client';
 import { insertMessage } from '@/lib/messages';
 import { sendTelegramMedia } from '@/lib/telegram/send';
+import { ChannelError, resolveReplyAccount } from '@/lib/channels';
 import { logAudioFailure } from '@/lib/audio/failures';
 import { makeThumb, thumbPathFor } from '@/lib/thumb-generate';
 
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
 
     const { data: contact } = await supabaseAdmin
       .from('contacts')
-      .select('phone, whatsapp_number_id')
+      .select('id, phone, whatsapp_number_id, telegram_chat_id')
       .eq('id', contactId)
       .eq('tenant_id', session.tenant_id)
       .single();
@@ -34,6 +35,8 @@ export async function POST(req: NextRequest) {
     if (!contact) {
       return NextResponse.json({ error: 'Contacto no encontrado' }, { status: 404 });
     }
+
+    const accountId = await resolveReplyAccount(session.tenant_id, contact, form.get('via')); // null = WhatsApp
 
     // Upload to Supabase Storage
     const ext = (file.type.split('/')[1] ?? 'jpg').replace('jpeg', 'jpg');
@@ -69,10 +72,9 @@ export async function POST(req: NextRequest) {
 
     const publicUrl = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/comprobantes/${path}`;
 
-    if (contact.phone === null) {
-      // Sin teléfono = contacto de Telegram.
+    if (accountId) {
       const { saved, unsaved, failure } = await sendTelegramMedia({
-        session, contactId, type: 'image', content: { _type: 'image', url: publicUrl, caption },
+        session, contactId, accountId, type: 'image', content: { _type: 'image', url: publicUrl, caption },
         payload: { photo: buffer, mime: file.type, caption },
       });
       if (unsaved || failure) {
@@ -113,6 +115,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(saved, { status: 201 });
   } catch (err: any) {
+    if (err instanceof ChannelError) return NextResponse.json({ error: err.message }, { status: 409 });
     console.error('[messages/image POST] Error inesperado:', err);
     return NextResponse.json({ error: 'Error interno enviando la imagen' }, { status: 500 });
   }

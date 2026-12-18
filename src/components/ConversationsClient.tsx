@@ -7,7 +7,8 @@ import { formatRelativeTime } from '@/lib/formatRelativeTime';
 import { classifyPending } from '@/lib/pending';
 import { telegramLabel } from '@/lib/telegram/label';
 import { useAuth } from '@/components/AuthProvider';
-import { TelegramIcon } from '@/components/ui/TelegramIcon';
+import { ChannelBadge } from '@/components/ui/ChannelBadge';
+import type { Line } from '@/lib/channels';
 
 // El sonido de pendiente nuevo lo dispara AdminShell (centralizado, suena en
 // toda la app y diferencia naranja/rojo). Acá ya no se emite beep para no
@@ -52,6 +53,13 @@ const FILTERS: { key: EstadoFiltro; label: string }[] = [
   { key: 'inactivo',       label: 'Inactivo' },
   { key: 'bloqueado',      label: 'Bloqueado' },
 ];
+
+// Número o cuenta del último mensaje. Los WhatsApp viejos no lo guardaban: vale el del
+// contacto, igual que en el filtro (ver fn_conversations_list).
+function lineIdOf(c: any): string | null {
+  const last = (c.messages ?? [])[0];
+  return last?.channel === 'telegram' ? last.telegram_account_id : last?.whatsapp_number_id ?? c.whatsapp_number_id;
+}
 
 // "No leído" = pendiente según classifyPending (naranja/rojo), misma regla
 // que el badge de la lista. Solo frontend, sobre el array en memoria.
@@ -115,6 +123,7 @@ type RowHandlers = {
 
 interface ConversationRowProps {
   contact:     any;
+  lineLabel:   string | null;
   canDelete:   boolean;
   confirmOpen: boolean;
   isDeleting:  boolean;
@@ -122,7 +131,7 @@ interface ConversationRowProps {
 }
 
 const ConversationRow = React.memo(function ConversationRow({
-  contact, canDelete, confirmOpen, isDeleting, h,
+  contact, lineLabel, canDelete, confirmOpen, isDeleting, h,
 }: ConversationRowProps) {
   const messages: any[] = contact.messages ?? [];
   const lastMessage     = messages[0];
@@ -177,13 +186,15 @@ const ConversationRow = React.memo(function ConversationRow({
                   background: badgeType === 'red' ? '#E53935' : '#FF8C00', flexShrink: 0,
                 }} />
               )}
-              {isTelegram && <TelegramIcon />}
               {(contact.casino_username ?? '').trim()
                 || (contact.name ?? '').trim()
                 || (isTelegram ? contact.telegram_name || 'Sin nombre' : contact.phone)}
             </p>
-            <p style={{ fontSize: '12px', color: '#999', margin: '2px 0 0 0' }}>
-              {isTelegram ? telegramLabel(contact.telegram_name, contact.telegram_username) : contact.phone}
+            <p style={{ fontSize: '12px', color: '#999', margin: '3px 0 0 0', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span style={{ color: '#666', fontWeight: 600, display: 'inline-flex', minWidth: 0 }}>
+                <ChannelBadge telegram={lastMessage?.channel === 'telegram'} label={lineLabel} />
+              </span>
+              <span>· {isTelegram ? telegramLabel(contact.telegram_name, contact.telegram_username) : contact.phone}</span>
             </p>
           </div>
 
@@ -293,6 +304,9 @@ export default function ConversationsClient() {
   const [conversations,  setConversations]  = useState<any[]>([]);
   const [activeFilter,   setActiveFilter]   = useState<EstadoFiltro>('todos');
   const [readFilter,     setReadFilter]     = useState<'todos' | 'no_leidos'>('todos');
+  // Canal: 'todos', un canal entero, o el id de un número o cuenta.
+  const [channelFilter,  setChannelFilter]  = useState<string>('todos');
+  const [lines,          setLines]          = useState<Line[]>([]);
   const [query,          setQuery]          = useState('');
   // Valor debounceado del buscador: el input se actualiza en cada tecla (no se
   // traba al tipear) pero el filtrado de la lista espera 250 ms. Sin esto cada
@@ -323,7 +337,28 @@ export default function ConversationsClient() {
   const [deleting,        setDeleting]        = useState<string | null>(null);
 
   // Número de filtros activos (estado distinto de "todos" + lectura distinta de "todos").
-  const activeFilterCount = (activeFilter !== 'todos' ? 1 : 0) + (readFilter !== 'todos' ? 1 : 0);
+  const activeFilterCount = (activeFilter !== 'todos' ? 1 : 0) + (readFilter !== 'todos' ? 1 : 0) + (channelFilter !== 'todos' ? 1 : 0);
+
+  useEffect(() => {
+    fetch('/api/channels')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => { if (Array.isArray(d?.lines)) setLines(d.lines); })
+      .catch(() => {});
+  }, []);
+  const labelById = useMemo(() => new Map(lines.map((l) => [l.id, l.label])), [lines]);
+
+  // Un canal con un solo número o cuenta no se abre en dos botones iguales.
+  const channelOptions = useMemo(() => {
+    const out: { key: string; telegram?: boolean; label: string }[] = [{ key: 'todos', label: 'Todos' }];
+    for (const channel of ['whatsapp', 'telegram'] as const) {
+      const own = lines.filter((l) => l.channel === channel);
+      if (!own.length) continue;
+      const telegram = channel === 'telegram';
+      out.push({ key: channel, telegram, label: telegram ? 'Telegram' : 'WhatsApp' });
+      if (own.length > 1) out.push(...own.map((l) => ({ key: l.id, telegram, label: l.removed ? `${l.label} (quitada)` : l.label })));
+    }
+    return out;
+  }, [lines]);
 
   // Click fuera del panel de filtros → cerrar.
   useEffect(() => {
@@ -344,10 +379,12 @@ export default function ConversationsClient() {
     const p = new URLSearchParams({ limit: String(PAGE_SIZE) });
     if (activeFilter !== 'todos')     p.set('status', activeFilter);
     if (readFilter === 'no_leidos')   p.set('unread', '1');
+    if (channelFilter === 'whatsapp' || channelFilter === 'telegram') p.set('channel', channelFilter);
+    else if (channelFilter !== 'todos') p.set('line', channelFilter);
     if (debouncedQuery.trim())        p.set('search', debouncedQuery.trim());
     if (cursor) { p.set('before', cursor.at); p.set('beforeId', cursor.id); }
     return p;
-  }, [activeFilter, readFilter, debouncedQuery]);
+  }, [activeFilter, readFilter, channelFilter, debouncedQuery]);
 
   const fetchPage = useCallback(async (cursor: { at: string; id: string } | null) => {
     const res = await fetch(`/api/conversations?${buildParams(cursor)}`);
@@ -712,6 +749,34 @@ export default function ConversationsClient() {
                 ))}
               </div>
             </div>
+
+            {/* Canal: por el último mensaje del chat */}
+            {channelOptions.length > 2 && (
+              <div>
+                <p style={{ fontSize: '11px', fontWeight: 700, color: '#999', margin: '0 0 8px 0', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Canal</p>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {channelOptions.map(({ key, telegram, label }) => (
+                    <button
+                      key={key}
+                      onClick={() => { setChannelFilter(key); setFiltersOpen(false); }}
+                      style={{
+                        background:   channelFilter === key ? '#1a1a1a' : '#F0F0F0',
+                        color:        channelFilter === key ? '#fff'    : '#888',
+                        border:       'none',
+                        borderRadius: '999px',
+                        padding:      '6px 14px',
+                        fontSize:     '13px',
+                        fontWeight:   600,
+                        cursor:       'pointer',
+                        maxWidth:     '100%',
+                      }}
+                    >
+                      {telegram === undefined ? label : <ChannelBadge telegram={telegram} label={label} />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -724,7 +789,9 @@ export default function ConversationsClient() {
               ? 'No hay conversaciones sin leer.'
               : activeFilter !== 'todos'
                 ? `No hay conversaciones con estado "${activeFilter}".`
-                : 'No hay conversaciones.'}
+                : channelFilter !== 'todos'
+                  ? 'No hay conversaciones en ese canal.'
+                  : 'No hay conversaciones.'}
         </div>
       )}
 
@@ -732,6 +799,7 @@ export default function ConversationsClient() {
         <ConversationRow
           key={contact.id}
           contact={contact}
+          lineLabel={labelById.get(lineIdOf(contact) ?? '') ?? null}
           canDelete={canDelete}
           confirmOpen={confirmDeleteId === contact.id}
           isDeleting={deleting === contact.id}

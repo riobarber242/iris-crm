@@ -24,6 +24,7 @@ type Tenant = {
   skin: string;
   notes: string | null;
   max_whatsapp_numbers: number;
+  max_telegram_accounts: number;
 };
 
 const MAX_PROMPT = 4000;
@@ -376,6 +377,7 @@ function EditMembershipModal({ tenant, onClose, onSaved }: { tenant: Tenant; onC
   const [skin,    setSkin]    = useState(tenant.skin ?? 'casino');
   const [notes,   setNotes]   = useState(tenant.notes ?? '');
   const [maxNumbers, setMaxNumbers] = useState(String(tenant.max_whatsapp_numbers ?? 2));
+  const [maxTelegram, setMaxTelegram] = useState(String(tenant.max_telegram_accounts ?? 1));
 
   const [error, setError]   = useState('');
   const [saving, setSaving] = useState(false);
@@ -385,6 +387,8 @@ function EditMembershipModal({ tenant, onClose, onSaved }: { tenant: Tenant; onC
     if (!Number.isFinite(amountNum) || amountNum < 0) { setError('El monto mensual debe ser un entero ≥ 0.'); return; }
     const maxNum = Math.trunc(Number(maxNumbers));
     if (!Number.isFinite(maxNum) || maxNum < 1) { setError('El cupo de números debe ser un entero ≥ 1.'); return; }
+    const maxTg = maxTelegram.trim() === '' ? NaN : Math.trunc(Number(maxTelegram));
+    if (!Number.isFinite(maxTg) || maxTg < 0) { setError('El cupo de cuentas de Telegram debe ser un entero ≥ 0.'); return; }
 
     setError('');
     setSaving(true);
@@ -395,6 +399,7 @@ function EditMembershipModal({ tenant, onClose, onSaved }: { tenant: Tenant; onC
         paid_until: paidUntil || '',   // vacío → el backend lo guarda como null
         notes,
         max_whatsapp_numbers: maxNum,
+        max_telegram_accounts: maxTg,
       };
       const res = await fetch(`/api/tenants/${tenant.id}`, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
@@ -444,6 +449,9 @@ function EditMembershipModal({ tenant, onClose, onSaved }: { tenant: Tenant; onC
           </Field>
           <Field label="Cupo de números de WhatsApp">
             <input style={inputStyle} type="number" min="1" step="1" value={maxNumbers} onChange={e => setMaxNumbers(e.target.value)} />
+          </Field>
+          <Field label="Cupo de cuentas de Telegram">
+            <input style={inputStyle} type="number" min="0" step="1" value={maxTelegram} onChange={e => setMaxTelegram(e.target.value)} />
           </Field>
         </Section>
 

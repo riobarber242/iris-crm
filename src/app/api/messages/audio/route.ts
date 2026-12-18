@@ -7,6 +7,7 @@ import { toOggOpus } from '@/lib/audio/toOggOpus';
 import { logAudioFailure, type AudioFailure, type AudioFailureStage } from '@/lib/audio/failures';
 import { insertMessage } from '@/lib/messages';
 import { sendTelegramMedia } from '@/lib/telegram/send';
+import { ChannelError, resolveReplyAccount } from '@/lib/channels';
 
 // Convertir y subir el archivo puede pasar el límite por defecto de la función.
 export const maxDuration = 60;
@@ -45,7 +46,7 @@ export async function POST(req: NextRequest) {
 
     const { data: contact, error: contactError } = await supabaseAdmin
       .from('contacts')
-      .select('phone, whatsapp_number_id')
+      .select('id, phone, whatsapp_number_id, telegram_chat_id')
       .eq('id', contactId)
       .eq('tenant_id', session.tenant_id)
       .maybeSingle();
@@ -57,8 +58,8 @@ export async function POST(req: NextRequest) {
       return fail('datos', 404, 'Contacto no encontrado.', `Contacto no encontrado: ${contactId}`);
     }
     ctx.contact_id = contactId;
-    const isTelegram = contact.phone === null; // sin teléfono = contacto de Telegram
-    if (isTelegram) ctx.channel = 'telegram';
+    const accountId = await resolveReplyAccount(session.tenant_id, contact, form.get('via')); // null = WhatsApp
+    if (accountId) ctx.channel = 'telegram';
 
     const baseMime = file.type.split(';')[0].trim();
     const rawBuffer = Buffer.from(await file.arrayBuffer());
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
     try {
       audioBuffer = await toOggOpus(rawBuffer);
     } catch (err) {
-      return fail('conversion', 500, `No se pudo convertir el audio a un formato compatible con ${isTelegram ? 'Telegram' : 'WhatsApp'} (${baseMime || 'formato desconocido'}).`, err);
+      return fail('conversion', 500, `No se pudo convertir el audio a un formato compatible con ${accountId ? 'Telegram' : 'WhatsApp'} (${baseMime || 'formato desconocido'}).`, err);
     }
 
     const path = `operator-audio/${contactId}/${Date.now()}.ogg`;
@@ -85,9 +86,9 @@ export async function POST(req: NextRequest) {
     const publicUrl = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/comprobantes/${path}`;
     const content = JSON.stringify({ _type: 'audio', url: publicUrl });
 
-    if (isTelegram) {
+    if (accountId) {
       const { saved, unsaved, failure } = await sendTelegramMedia({
-        session, contactId, type: 'audio', content: { _type: 'audio', url: publicUrl }, payload: { voice: audioBuffer },
+        session, contactId, accountId, type: 'audio', content: { _type: 'audio', url: publicUrl }, payload: { voice: audioBuffer },
       });
       if (unsaved) return fail('guardado', 500, 'No se pudo guardar el audio y no se envió. Reintentá.', unsaved);
       if (failure) {
@@ -137,6 +138,7 @@ export async function POST(req: NextRequest) {
     }
     return NextResponse.json(saved, { status: 201 });
   } catch (err) {
+    if (err instanceof ChannelError) return fail('datos', 409, err.message);
     return fail('interno', 500, 'Error interno enviando el audio.', err);
   }
 }

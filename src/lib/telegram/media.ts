@@ -83,13 +83,14 @@ export async function logInboundFailure(row: Pick<MediaRow, 'tenant_id' | 'conta
 
 // Baja el archivo de un mensaje "procesando…" y lo deja visible. Nunca tira: si falla,
 // queda pendiente para el cron y, agotados los intentos, como no disponible.
-// `token` null = el cliente ya no tiene un bot con el que bajarlo.
+// `token` null = la cuenta que lo recibió ya no está cargada. Tiene que ser el de ESA
+// cuenta: el archivo solo lo puede bajar el bot que lo recibió.
 export async function fetchTelegramMedia(row: MediaRow, token: string | null): Promise<'recuperado' | 'pendiente' | 'perdido'> {
   const p = JSON.parse(row.content);
   const { tg, pending: _pending, attempts: previous, ...meta } = p;
   const attempts = Number(previous ?? 0) + 1;
   try {
-    if (!token) throw new Error('El cliente no tiene un bot de Telegram cargado');
+    if (!token) throw new Error('La cuenta de Telegram que recibió el archivo ya no está cargada');
     const url = await download(row, tg, token);
     await save(row, { ...meta, url });
     return 'recuperado';
