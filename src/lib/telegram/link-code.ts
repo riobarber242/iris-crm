@@ -1,0 +1,80 @@
+import { randomInt } from 'crypto';
+import { after } from 'next/server';
+import { supabaseAdmin } from '@/lib/db';
+import { logActivity, ACTIVITY } from '@/lib/activity-log';
+import { afterMerge } from '@/lib/contact-merge';
+
+// Link "Invitar a Telegram": abre el chat con la cuenta del cliente con un mensaje ya
+// escrito que lleva un código. Cuando la persona lo manda, su Telegram se une al contacto
+// de WhatsApp al que se le hizo la invitación (fn_redeem_link_code). El código sirve una
+// sola vez, vence y solo vale dentro del mismo cliente.
+
+const DAYS_VALID = 7;
+const LENGTH = 10;
+const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sin I, L, O, 0 ni 1: se confunden
+const PATTERN = new RegExp(`(?:^|[^A-Z0-9])IRIS-([A-Z0-9]{${LENGTH}})(?![A-Z0-9])`, 'i');
+
+export function codeInText(text: unknown): string | null {
+  return typeof text === 'string' ? text.match(PATTERN)?.[1]?.toUpperCase() ?? null : null;
+}
+
+// Guarda un código nuevo para ese contacto y devuelve el mensaje para el operador. Quien
+// llama ya comprobó que el contacto y la cuenta son del cliente.
+export async function createInvite(opts: {
+  tenantId: string; contactId: string; username: string; actor: { id: string | null; name: string | null };
+}): Promise<string> {
+  const code = Array.from({ length: LENGTH }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
+  const { error } = await supabaseAdmin.from('contact_link_codes').insert({
+    tenant_id: opts.tenantId, contact_id: opts.contactId, code,
+    created_by: opts.actor.id, created_by_name: opts.actor.name,
+    expires_at: new Date(Date.now() + DAYS_VALID * 86_400_000).toISOString(),
+  });
+  if (error) throw new Error(`No se pudo guardar el código: ${error.message}`);
+  const link = `https://t.me/${opts.username}?text=${encodeURIComponent(`Hola, mi código es IRIS-${code}`)}`;
+  return `¡Hola! También podés escribirnos por Telegram. Tocá este link y después Enviar: ${link}. El link es personal, no lo reenvíes.`;
+}
+
+// Un contacto que está solo en Telegram mandó un mensaje. Si trae un código que vale, lo
+// une y devuelve el contacto que quedó; si no, null y el mensaje sigue como cualquier otro.
+// Tira si la base no responde, para que Telegram reintente.
+export async function redeemLinkCode(tenantId: string, telegramContactId: string, text: unknown): Promise<string | null> {
+  const code = codeInText(text);
+  if (!code) return null;
+
+  const { data, error } = await supabaseAdmin.rpc('fn_redeem_link_code', {
+    p_tenant_id: tenantId, p_code: code, p_telegram_contact_id: telegramContactId,
+  });
+  if (error) throw new Error(`No se pudo canjear el código: ${error.message}`);
+  const res = data as { ok: boolean; error?: string; contact_id?: string; merge_id?: string; already?: boolean };
+  if (res?.ok && res.already) return res.contact_id ?? null;
+
+  // De quién era el código: para el registro, se haya podido unir o no.
+  const { data: invite } = await supabaseAdmin
+    .from('contact_link_codes').select('contact_id, created_by, created_by_name, used_at, expires_at')
+    .eq('tenant_id', tenantId).eq('code', code).maybeSingle();
+
+  if (!res?.ok) {
+    // Código bueno que no se pudo usar (por ejemplo, usuarios de casino distintos): queda
+    // anotado en el contacto invitado. Uno inventado, vencido o usado no deja rastro.
+    if (invite && !invite.used_at && new Date(invite.expires_at).getTime() > Date.now()) {
+      after(logActivity({
+        tenantId, actor: { name: 'Link de Telegram' }, action: ACTIVITY.CONTACT_LINK_REFUSED,
+        objectType: 'contact', objectId: invite.contact_id,
+        details: { telegram_contact_id: telegramContactId, motivo: res?.error ?? null },
+      }));
+    }
+    return null;
+  }
+
+  const contactId = res.contact_id!;
+  after(async () => {
+    const { data: contact } = await supabaseAdmin
+      .from('contacts').select('id, phone').eq('id', contactId).eq('tenant_id', tenantId).maybeSingle();
+    if (!contact?.phone) return;
+    await afterMerge({
+      tenantId, contact: { id: contact.id, phone: contact.phone }, telegramContactId, mergeId: res.merge_id, method: 'codigo',
+      actor: { id: invite?.created_by ?? null, name: invite?.created_by_name ?? null },
+    });
+  });
+  return contactId;
+}

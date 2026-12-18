@@ -4,6 +4,7 @@ import { insertMessage } from '@/lib/messages';
 import { notifyContactAgents } from '@/lib/push';
 import { isOptOutRequest, markClientOptOut } from '@/lib/campaigns/optouts';
 import { applyBusinessConnection, readTelegramSecret, type TelegramAccount } from './accounts';
+import { redeemLinkCode } from './link-code';
 import { fetchTelegramMedia, inboundMedia, logInboundFailure } from './media';
 import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConnection } from './client';
 
@@ -93,7 +94,7 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
 
   if (await isOwnAccount(account.tenant_id, chatId)) return 'chat entre cuentas del cliente';
 
-  const contact = await findOrCreateContact(account.tenant_id, chatId, chat);
+  let contact = await findOrCreateContact(account.tenant_id, chatId, chat);
 
   // Saludo/ausencia automáticos de Telegram: van como 'assistant' para que la
   // conversación siga pendiente. Como 'human' figuraría atendida sin estarlo.
@@ -111,8 +112,16 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
     ...(outgoing ? { status: 'sent' } : {}),
     ...(outgoing && !automatic ? { agent_name: 'Desde el celular' } : {}),
   });
-  if (error?.code === '23505') return 'repetido';
-  if (error) throw new Error(`No se pudo guardar el mensaje: ${error.message}`);
+  const repeated = error?.code === '23505';
+  if (error && !repeated) throw new Error(`No se pudo guardar el mensaje: ${error.message}`);
+
+  // Llegó por el link "Invitar a Telegram": se une con su WhatsApp y sigue como ese
+  // contacto. También si es un reintento: la vez anterior pudo fallar justo acá.
+  if (!outgoing && contact.phone === null) {
+    const mergedId = await redeemLinkCode(account.tenant_id, contact.id, message.text);
+    if (mergedId) contact = await contactById(account.tenant_id, mergedId) ?? contact;
+  }
+  if (repeated) return 'repetido';
 
   // El archivo se baja con el mensaje ya guardado y Telegram ya respondido. Si la función
   // muere en el medio, lo retoma el cron retry-media-telegram.
@@ -161,6 +170,13 @@ async function isOwnAccount(tenantId: string, chatId: number): Promise<boolean> 
 }
 
 const CONTACT_COLS = 'id, phone, name, casino_username, telegram_name, telegram_username, assigned_agent_id';
+
+async function contactById(tenantId: string, id: string): Promise<any> {
+  const { data, error } = await supabaseAdmin
+    .from('contacts').select(CONTACT_COLS).eq('id', id).eq('tenant_id', tenantId).maybeSingle();
+  if (error) throw new Error(`No se pudo leer el contacto: ${error.message}`);
+  return data;
+}
 
 async function findOrCreateContact(tenantId: string, chatId: number, chat: any): Promise<any> {
   const find = async () => {

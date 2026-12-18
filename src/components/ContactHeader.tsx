@@ -70,6 +70,8 @@ function optOutDetail(o: OptOutInfo): string {
   return `${motivo} · ${o.created_by_name ? `por ${o.created_by_name} ` : ''}el ${fecha}`;
 }
 
+const shortDate = (iso: string) => new Date(iso).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' });
+
 export default function ContactHeader({
   contactId,
   phone,
@@ -143,17 +145,24 @@ export default function ContactHeader({
   const merged       = !!telegram && !!phone;
   const canUndo      = isAdmin || agent?.role === 'agent';
   const [mergeOpen,  setMergeOpen]  = useState(false);
-  const [merge,      setMerge]      = useState<{ id: string; merged_by_name: string | null; merged_at: string } | null>(null);
+  const [merge,      setMerge]      = useState<{
+    id: string; method: 'manual' | 'codigo'; merged_by_name: string | null; merged_at: string;
+    confirmed_by_name: string | null; confirmed_at: string | null;
+  } | null>(null);
   const [undoing,    setUndoing]    = useState(false);
   useEffect(() => {
     setMerge(null);
     if (!merged) return;
     let cancelled = false;
-    fetch(`/api/contacts/merge?contactId=${contactId}`, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => { if (!cancelled) setMerge(d?.merge ?? null); })
-      .catch(() => {});
-    return () => { cancelled = true; };
+    const load = () => {
+      fetch(`/api/contacts/merge?contactId=${contactId}`, { cache: 'no-store' })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => { if (!cancelled) setMerge(d?.merge ?? null); })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener('iris:merge-confirmed', load); // lo confirmaron en el chat
+    return () => { cancelled = true; window.removeEventListener('iris:merge-confirmed', load); };
   }, [contactId, merged]);
 
   async function undoMerge() {
@@ -702,7 +711,10 @@ export default function ContactHeader({
               </button>}
               {merge && (
                 <p style={{ margin: 0, width: '100%', order: 1, fontSize: '12px', color: '#666' }}>
-                  🔗 WhatsApp y Telegram unidos{merge.merged_by_name ? ` por ${merge.merged_by_name}` : ''} el {new Date(merge.merged_at).toLocaleDateString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })}
+                  🔗 WhatsApp y Telegram unidos{merge.method === 'codigo'
+                    ? ` con código${merge.merged_by_name ? ` (invitó ${merge.merged_by_name})` : ''}`
+                    : merge.merged_by_name ? ` por ${merge.merged_by_name}` : ''} el {shortDate(merge.merged_at)}
+                  {merge.confirmed_at && ` · confirmó ${merge.confirmed_by_name ?? 'un operador'} el ${shortDate(merge.confirmed_at)}`}
                   {canUndo && (
                     <button onClick={undoMerge} disabled={undoing} style={{ background: 'none', border: 'none', padding: '4px 8px', color: '#c0392b', fontWeight: 700, fontSize: '12px', cursor: undoing ? 'not-allowed' : 'pointer' }}>
                       {undoing ? 'Deshaciendo…' : 'Deshacer'}

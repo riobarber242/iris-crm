@@ -5,8 +5,8 @@ import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { contactChannels, tenantLines, type Line } from '@/lib/channels';
 import { reconcileContactStatus } from '@/lib/contact-status';
 import { broadcastNewMessage } from '@/lib/realtime-broadcast';
-import { isOptOutRequest, liftNegativeOptOutOnRecharge, markClientOptOut, phoneKey } from '@/lib/campaigns/optouts';
-import type { SessionPayload } from '@/lib/session';
+import { afterMerge, lastOptOutRequest } from '@/lib/contact-merge';
+import { phoneKey } from '@/lib/campaigns/optouts';
 
 // Unir un contacto de WhatsApp con uno de Telegram (misma persona) y deshacerlo. Queda
 // el de WhatsApp, con todo lo de Telegram, de cualquiera de las cuentas del cliente.
@@ -15,6 +15,7 @@ import type { SessionPayload } from '@/lib/session';
 // GET    ?contactId=…        → { merge }: la unión vigente, o null
 // GET    ?contactId=…&q=…    → { self, results }: candidatos del OTRO canal
 // POST   { contactId, otherId } → une. Cualquier rol.
+// PATCH  { mergeId }            → "Confirmado": es la misma persona. Cualquier rol.
 // DELETE { mergeId }            → deshace. Solo agente y admin.
 
 const COLS = 'id, phone, name, casino_username, status, blocked, whatsapp_number_id, telegram_chat_id, telegram_name, telegram_username';
@@ -35,7 +36,7 @@ export async function GET(request: Request) {
   const search = params.get('q');
   if (search === null) {
     const { data: merge, error: mergeErr } = await supabaseAdmin
-      .from('contact_merges').select('id, merged_by_name, merged_at')
+      .from('contact_merges').select('id, method, merged_by_name, merged_at, confirmed_by_name, confirmed_at')
       .eq('tenant_id', tenantId).eq('contact_id', self.id).is('undone_at', null)
       .order('merged_at', { ascending: false }).limit(1).maybeSingle();
     if (mergeErr) return fail('No se pudo leer la unión', 500);
@@ -115,41 +116,40 @@ export async function POST(request: Request) {
   const merged = raw as { ok: boolean; error?: string; merge_id?: string };
   if (!merged?.ok) return fail(merged?.error ?? 'No se pudo unir.', 409);
 
-  await reconcileContactStatus(whatsapp.id);
-  await applyTelegramHistory(session, whatsapp);
-  await logActivity({
-    session, action: ACTIVITY.CONTACT_MERGED, objectType: 'contact', objectId: whatsapp.id,
-    details: { merge_id: merged.merge_id, telegram_contact_id: telegram.id },
+  await afterMerge({
+    tenantId, actor: { id: session.sub ?? null, name: session.name ?? null, role: session.role },
+    contact: { id: whatsapp.id, phone: whatsapp.phone }, telegramContactId: telegram.id, mergeId: merged.merge_id, method: 'manual',
   });
-  await broadcastNewMessage(tenantId, whatsapp.id).catch(() => {});
   return NextResponse.json({ ok: true, contact_id: whatsapp.id });
 }
 
-// El "No molestar" es por teléfono, así que lo que pasó en Telegram antes de unir recién
-// vale ahora: primero la baja que haya pedido, después las cargas.
-async function applyTelegramHistory(session: SessionPayload, contact: { id: string; phone: string }) {
-  const baja = await lastOptOutRequest(session.tenant_id, contact.id, 'telegram');
-  if (baja) {
-    await markClientOptOut({ tenantId: session.tenant_id, contactId: contact.id, phone: contact.phone, at: baja, channel: 'telegram' });
-  }
-  const { data: carga } = await supabaseAdmin
-    .from('comprobantes').select('id, created_at')
-    .eq('contact_id', contact.id).eq('tenant_id', session.tenant_id).eq('estado', 'verificado').eq('tipo', 'carga')
-    .order('created_at', { ascending: false }).limit(1).maybeSingle();
-  if (carga) {
-    await liftNegativeOptOutOnRecharge({ session, contactId: contact.id, comprobanteId: carga.id, cargaCreatedAt: carga.created_at });
-  }
-}
+// Las uniones con código las hace el cliente: un operador tiene que confirmar que es la
+// misma persona. Queda la primera confirmación.
+export async function PATCH(request: Request) {
+  const session = await getSessionAgent();
+  if (!session) return fail('No autenticado', 401);
+  const body = await request.json().catch(() => null);
+  if (typeof body?.mergeId !== 'string' || !body.mergeId) return fail('Falta la unión', 400);
 
-// Fecha del último mensaje en que el cliente pidió la baja por ese canal.
-async function lastOptOutRequest(tenantId: string, contactId: string, channel: 'whatsapp' | 'telegram'): Promise<string | null> {
   const { data, error } = await supabaseAdmin
-    .from('messages').select('content, created_at')
-    .eq('contact_id', contactId).eq('tenant_id', tenantId).eq('channel', channel).eq('role', 'user')
-    .or('content.ilike.*baja*,content.ilike.*stop*')
-    .order('created_at', { ascending: false }).limit(200);
-  if (error) console.error('[merge] No se pudo buscar el pedido de baja:', error.message);
-  return (data ?? []).find((m: any) => isOptOutRequest(m.content))?.created_at ?? null;
+    .from('contact_merges')
+    .update({ confirmed_at: new Date().toISOString(), confirmed_by: session.sub ?? null, confirmed_by_name: session.name ?? null })
+    .eq('id', body.mergeId).eq('tenant_id', session.tenant_id)
+    .eq('method', 'codigo').is('undone_at', null).is('confirmed_at', null)
+    .select('id, contact_id').maybeSingle();
+  if (error) return fail('No se pudo guardar. Probá de nuevo.', 500);
+  if (data) {
+    await logActivity({
+      session, action: ACTIVITY.CONTACT_MERGE_CONFIRMED, objectType: 'contact', objectId: data.contact_id, details: { merge_id: data.id },
+    });
+    return NextResponse.json({ ok: true });
+  }
+  const { data: current, error: readErr } = await supabaseAdmin
+    .from('contact_merges').select('confirmed_at, undone_at').eq('id', body.mergeId).eq('tenant_id', session.tenant_id).maybeSingle();
+  if (readErr) return fail('No se pudo guardar. Probá de nuevo.', 500);
+  // Otro operador lo confirmó antes.
+  if (current?.confirmed_at && !current.undone_at) return NextResponse.json({ ok: true });
+  return fail('Esa unión ya no existe. Recargá la página.', 404);
 }
 
 export async function DELETE(request: Request) {

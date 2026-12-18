@@ -17,6 +17,8 @@ import { searchEmojisEs } from '@/lib/emoji-es';
 import PdfPreview from '@/components/PdfPreview';
 import { renderWithName, type ChatTemplate } from '@/lib/chat-templates';
 import CasinoCreateUserModal from '@/components/CasinoCreateUserModal';
+import InviteTelegramModal from '@/components/InviteTelegramModal';
+import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { ChannelBadge } from '@/components/ui/ChannelBadge';
 import type { ChannelOption, Line } from '@/lib/channels';
 
@@ -877,9 +879,10 @@ function reconcileSent(list: Message[], temp: Message, saved: Message | null): M
   });
 }
 
-export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled = true, casinoDepositEnabled, casinoUsername, contactName }: {
+export default function ChatWindow({ contactId, isTelegram = false, canInvite = false, cajaEnabled = true, casinoDepositEnabled, casinoUsername, contactName }: {
   contactId: string;
   isTelegram?: boolean; // conversación de Telegram: sin plantillas
+  canInvite?: boolean;  // WhatsApp sin Telegram unido, y el cliente tiene Telegram
   // ¿El plan del cliente incluye Caja? Sin ella no hay comprobantes: se esconde
   // "Enviar a verificar" y no se consulta /api/comprobantes (que en esos planes
   // responde 404). Default true = comportamiento de siempre para quien no lo pasa.
@@ -971,6 +974,49 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
       .catch(() => {});
     return () => { cancelled = true; };
   }, [contactId, lastUserId]);
+
+  // ── Unión con código sin confirmar ───────────────────────────────────────
+  // Se vuelve a mirar con cada mensaje del cliente: la unión puede llegar con el chat abierto.
+  const mixed = options.some((o) => o.channel === 'telegram') && options.some((o) => o.channel === 'whatsapp');
+  const [toConfirm,  setToConfirm]  = useState<{ id: string } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  useEffect(() => { setToConfirm(null); }, [contactId]);
+  useEffect(() => {
+    if (!mixed) return;
+    let cancelled = false;
+    fetchWithTimeout(`/api/contacts/merge?contactId=${contactId}`, { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (cancelled || !d) return;
+        setToConfirm(d.merge?.method === 'codigo' && !d.merge.confirmed_at ? { id: d.merge.id } : null);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [contactId, mixed, lastUserId]);
+
+  async function confirmMerge() {
+    if (!toConfirm) return;
+    setConfirming(true);
+    try {
+      const res = await fetchWithTimeout('/api/contacts/merge', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mergeId: toConfirm.id }),
+      });
+      if (res.ok) { setToConfirm(null); window.dispatchEvent(new Event('iris:merge-confirmed')); }
+      else setSendError((await res.json().catch(() => null))?.error ?? 'No se pudo guardar la confirmación.');
+    } catch {
+      setSendError('No se pudo guardar la confirmación. Probá de nuevo.');
+    }
+    setConfirming(false);
+  }
+
+  // Invitar a Telegram: el mensaje queda escrito para que el operador lo revise y lo mande.
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const onInvite = useCallback((message: string) => {
+    setInviteOpen(false);
+    composerRef.current?.setText(message);
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }, []);
+  const closeInvite = useCallback(() => setInviteOpen(false), []);
 
   // Con algo adjunto se vuelve a revisar el archivo, porque cada canal acepta otros. Si no
   // va, no se cambia.
@@ -1892,6 +1938,17 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
   return (
     <div style={{ background: '#FFFFFF', borderRadius: '20px', padding: '12px', boxShadow: '0 2px 16px rgba(0,0,0,0.07)', display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
 
+      {toConfirm && (
+        <div role="alert" data-testid="merge-confirm" style={{ flexShrink: 0, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px 12px', background: '#FFF4D6', border: '1px solid #f0c040', borderRadius: '12px', padding: '10px 14px', marginBottom: '10px' }}>
+          <p style={{ flex: '1 1 220px', margin: 0, fontSize: '13px', fontWeight: 700, color: '#7a5c00', lineHeight: 1.45 }}>
+            ⚠️ Unido con código. Confirmá que sea la misma persona antes de cargar o pagar.
+          </p>
+          <button type="button" onClick={confirmMerge} disabled={confirming} style={{ background: '#1a1a1a', color: '#C8FF00', fontWeight: 800, fontSize: '13px', border: 'none', borderRadius: '10px', padding: '9px 16px', cursor: confirming ? 'default' : 'pointer', opacity: confirming ? 0.6 : 1 }}>
+            {confirming ? 'Guardando…' : 'Confirmado'}
+          </button>
+        </div>
+      )}
+
       {/* Message list (scroller externo) + contenido observado por el RO.
           flex:1 + minHeight:0 → es el ÚNICO que scrollea; la caja queda fija abajo. */}
       <div
@@ -2030,6 +2087,19 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
             ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar</button>
+            {canInvite && !mixed && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowActions(false);
+                  if (composerRef.current?.getText().trim() && !confirm('Ya hay algo escrito. ¿Reemplazarlo por la invitación?')) return;
+                  setInviteOpen(true);
+                }}
+                style={actionItem}
+                onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
+              ><span style={{ display: 'inline-flex', width: '24px', justifyContent: 'center' }}><TelegramIcon size={18} /></span> Invitar a Telegram</button>
+            )}
             {/* Crear usuario casino: mismo gate que el botón de ContactHeader
                 (casino activo + el contacto aún no tiene usuario). */}
             {casinoDepositEnabled && !casinoUser && (
@@ -2043,6 +2113,8 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
             )}
           </div>
         )}
+
+        {inviteOpen && <InviteTelegramModal contactId={contactId} onMessage={onInvite} onClose={closeInvite} />}
 
         {createCasinoOpen && (
           <CasinoCreateUserModal

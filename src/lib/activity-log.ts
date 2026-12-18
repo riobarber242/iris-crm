@@ -31,6 +31,9 @@ export const ACTIVITY = {
   CONTACT_OPTOUT_REMOVED: 'contact_optout_removed', // quitó la marca de "no molestar"
   CONTACT_MERGED:         'contact_merged',         // unió un WhatsApp con un Telegram. details: merge_id / telegram_contact_id
   CONTACT_UNMERGED:       'contact_unmerged',       // deshizo la unión
+  CONTACT_MERGE_CONFIRMED:'contact_merge_confirmed',// confirmó que una unión con código es la misma persona. details: merge_id
+  CONTACT_INVITED:        'contact_invited',        // armó un link "Invitar a Telegram". details: telegram_account_id
+  CONTACT_LINK_REFUSED:   'contact_link_refused',   // llegó un código válido pero no se pudo unir. details: motivo / telegram_contact_id
   CONFIG_CHANGED:         'config_changed',         // details.key: system_prompt | bot_enabled | offline_mode | …
   BOT_CONFIG_UPDATED:     'bot_config_updated',     // via Iris AI; details guarda los valores ANTERIORES (respaldo)
 

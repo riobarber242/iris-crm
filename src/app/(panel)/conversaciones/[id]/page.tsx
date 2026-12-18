@@ -109,6 +109,10 @@ export default async function ConversationPage({ params }: any) {
   // Sin cuentas de Telegram no hay con quién unir: no se ofrece.
   const { data: tgAccount } = await supabaseAdmin
     .from('telegram_accounts').select('id').eq('tenant_id', session.tenant_id).limit(1).maybeSingle();
+  // Para invitar hace falta una cuenta vigente; para unir alcanza con haber tenido una.
+  const { data: tgActive } = await supabaseAdmin
+    .from('telegram_accounts').select('id').eq('tenant_id', session.tenant_id).is('removed_at', null).limit(1).maybeSingle();
+  const hasTelegram = !!tgActive;
   const telegram = contact.telegram_chat_id !== null
     ? { name: contact.telegram_name ?? null, username: contact.telegram_username ?? null } : null;
 
@@ -168,6 +172,7 @@ export default async function ConversationPage({ params }: any) {
         <ChatWindow
           contactId={contact.id}
           isTelegram={contact.phone === null}
+          canInvite={hasTelegram && contact.phone !== null && !telegram}
           cajaEnabled={cajaEnabled}
           casinoDepositEnabled={casinoDepositEnabled}
           casinoUsername={contact.casino_username}
