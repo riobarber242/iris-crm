@@ -4,6 +4,7 @@ import { insertMessage } from '@/lib/messages';
 import { notifyActiveAgents } from '@/lib/push';
 import { loadOptedOutPhones, phoneKey } from '@/lib/campaigns/optouts';
 import { loadSuppressedPhones } from '@/lib/campaigns/suppressions';
+import { campaignLineIds, missingLines } from '@/lib/campaigns/sender-lines';
 
 // Núcleo del envío de campañas, extraído de la ruta /api/campaigns/send para que
 // también lo pueda invocar el cron de auto-resume (que no tiene sesión). La ruta
@@ -318,7 +319,7 @@ export type SendResult = {
   ok: true;
   done: boolean;          // true = campaña terminada; false = hay que reanudar (tiempo o pausa)
   paused: boolean;        // true = se pausó por techo de Meta, horario o cupo diario (NO reintentar ya)
-  reason: 'daily_limit' | 'fuera_de_horario' | 'cupo_diario' | null;
+  reason: 'daily_limit' | 'fuera_de_horario' | 'cupo_diario' | 'linea_eliminada' | null; // 'linea_eliminada' = detenida, hay que elegir otra línea
   sent: number;           // éxitos de ESTA tanda
   sentTotal: number;      // éxitos acumulados
   attemptedTotal: number; // intentos acumulados (para el progreso)
@@ -489,6 +490,28 @@ export async function loadAttempted(campaignId: string): Promise<{ ids: Set<stri
   return 'error' in prevDone ? prevDone : { ids: new Set(prevDone.rows.map((r) => r.contact_id)) };
 }
 
+export const REMOVED_LINE_PUSH = (name: string) => ({
+  title: 'IRIS · Campaña detenida',
+  body:  `"${name}" se detuvo porque se eliminó una de sus líneas. Editala y elegí otra para relanzarla.`,
+  url:   '/campanas', kind: 'conversation' as const,
+});
+
+// No arrancó porque borraron una de sus líneas. Queda detenida: se relanza a mano.
+async function stopForRemovedLine(campaign: any, tenantId: string): Promise<SendResult | SendError> {
+  const { error } = await supabaseAdmin.from('campaigns')
+    .update({ status: 'cancelada', paused_reason: 'linea_eliminada', paused_at: new Date().toISOString() })
+    .eq('id', campaign.id).eq('tenant_id', tenantId);
+  if (error) return { error: `No se pudo detener la campaña: ${error.message}`, status: 500 };
+  await notifyActiveAgents(tenantId, REMOVED_LINE_PUSH(campaign.name))
+    .catch((err) => console.warn('[campaign send] No se pudo avisar por push:', err));
+  const total = Number(campaign.target_total) || 0, sentTotal = Number(campaign.sent_count) || 0;
+  return {
+    ok: true, done: false, paused: true, reason: 'linea_eliminada', sent: 0, sentTotal, attemptedTotal: sentTotal,
+    total, remaining: Math.max(0, total - sentTotal), usedToday: null, cap: null, rampLimit: null, rampUsedToday: null,
+    cancelled: true, handedOff: false,
+  };
+}
+
 // Corre UNA tanda de envío de la campaña (acotada por tiempo o por el techo diario).
 // opts.notifyOnPause: enviar push al pausar por el techo (true en el lanzamiento
 //   interactivo; false desde el cron, para no re-notificar en cada reintento).
@@ -511,6 +534,16 @@ export async function runCampaignBatch(
   if (campaign.status === 'completada') return { error: 'La campaña ya fue enviada', status: 409 };
   // Detenida por el operador: no arrancamos ni la revivimos a 'enviando'.
   if (campaign.status === 'cancelada') return { error: 'La campaña fue detenida', status: 409 };
+
+  // Si borraron una de sus líneas no sale nada: resolveCreds caería a la principal.
+  try {
+    if ((await missingLines(tenantId, campaignLineIds(campaign))).length > 0) {
+      return await stopForRemovedLine(campaign, tenantId);
+    }
+  } catch (err: any) {
+    if (campaign.status !== 'borrador') await pauseForRetry(campaignId, tenantId);
+    return { error: err?.message ?? 'No se pudieron leer las líneas', status: 500 };
+  }
 
   await supabaseAdmin.from('campaigns')
     .update({ status: 'enviando', paused_reason: null, paused_at: null })
@@ -632,7 +665,7 @@ export async function runCampaignBatch(
   let sent = 0;                        // éxitos de ESTA tanda
   const attemptedIds: string[] = [];   // intentados (éxito o fallo) de ESTA tanda
   let timedOut = false;
-  let pauseReason: 'daily_limit' | 'fuera_de_horario' | 'cupo_diario' | null = null;
+  let pauseReason: SendResult['reason'] = null;
 
   for (let i = 0; i < contacts.length; i++) {
     const contact = contacts[i];
@@ -665,22 +698,33 @@ export async function runCampaignBatch(
       if (usedBaseline + attemptedIds.length >= cap) { pauseReason = 'daily_limit'; break; }
     }
 
+    // Número EMISOR de este mensaje:
+    //   · sin emisoras elegidas (legacy) → la línea habitual del contacto; sin
+    //     línea asignada, resolveCreds cae al default del tenant.
+    //   · el contacto ya venía por una de las emisoras → esa misma, para no
+    //     cambiarle el número que conoce.
+    //   · si no (otra línea, o suelto) → la primera emisora elegida.
+    const senderId = senderNumberIds.length === 0
+      ? contact.whatsapp_number_id
+      : (contact.whatsapp_number_id && senderNumberIds.includes(contact.whatsapp_number_id)
+          ? contact.whatsapp_number_id
+          : senderNumberIds[0]);
+
+    // 4) ¿La línea sigue existiendo? Pueden borrarla con la tanda corriendo, y
+    //    resolveCreds mandaría por la principal sin avisar.
+    if (senderId) {
+      try {
+        if ((await missingLines(tenantId, [senderId])).length > 0) { pauseReason = 'linea_eliminada'; break; }
+      } catch (err) {
+        console.error('[campaign send]', (err as Error).message);
+        timedOut = true; break; // no se pudo comprobar: la retoma el cron
+      }
+    }
+
     try {
       const resolvedVars = vars.map((v: string) =>
         v.trim().toLowerCase() === '{{nombre}}' ? (contact.name ?? contact.phone) : v
       );
-
-      // Número EMISOR de este mensaje:
-      //   · sin emisoras elegidas (legacy) → la línea habitual del contacto; sin
-      //     línea asignada, resolveCreds cae al default del tenant.
-      //   · el contacto ya venía por una de las emisoras → esa misma, para no
-      //     cambiarle el número que conoce.
-      //   · si no (otra línea, o suelto) → la primera emisora elegida.
-      const senderId = senderNumberIds.length === 0
-        ? contact.whatsapp_number_id
-        : (contact.whatsapp_number_id && senderNumberIds.includes(contact.whatsapp_number_id)
-            ? contact.whatsapp_number_id
-            : senderNumberIds[0]);
 
       let wamid: string | null = null;
       if (isTemplate) {
@@ -825,7 +869,8 @@ export async function runCampaignBatch(
   //    (evita el estado huérfano si se cierra la pestaña).
   let newStatus: string;
   let newReason: string | null;
-  if (pauseReason)  { newStatus = 'pausada';    newReason = pauseReason; }
+  if (pauseReason === 'linea_eliminada') { newStatus = 'cancelada'; newReason = pauseReason; }
+  else if (pauseReason)  { newStatus = 'pausada';    newReason = pauseReason; }
   else if (done)    { newStatus = 'completada'; newReason = null; }
   else              { newStatus = 'pausada';    newReason = 'auto_resume'; }
 
@@ -841,7 +886,7 @@ export async function runCampaignBatch(
       .update({ sent_count: sentTotal })
       .eq('id', campaignId).eq('tenant_id', tenantId);
   } else {
-    const isPaused = newStatus === 'pausada';
+    const isPaused = newStatus !== 'completada';
     await supabaseAdmin
       .from('campaigns')
       .update({
@@ -853,10 +898,16 @@ export async function runCampaignBatch(
       .eq('id', campaignId).eq('tenant_id', tenantId);
   }
 
+  // La línea se borró en plena tanda: se avisa siempre, también desde el cron.
+  if (pauseReason === 'linea_eliminada' && !wasCancelled) {
+    await notifyActiveAgents(tenantId, REMOVED_LINE_PUSH(campaign.name))
+      .catch((err) => console.warn('[campaign send] No se pudo avisar por push:', err));
+  }
+
   // Aviso por push al pausar (banner lo maneja la pantalla por estado). Solo en el
   // lanzamiento interactivo; el cron no re-notifica en cada reintento. Si se detuvo
   // en el medio, no avisamos de una "pausa" que ya no aplica.
-  if (pauseReason && opts.notifyOnPause && !wasCancelled) {
+  if (pauseReason && pauseReason !== 'linea_eliminada' && opts.notifyOnPause && !wasCancelled) {
     const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
     const body =
       pauseReason === 'fuera_de_horario'
@@ -886,7 +937,7 @@ export async function runCampaignBatch(
     cap,
     rampLimit,
     rampUsedToday: rampLimit != null ? rampUsedBaseline + attemptedIds.length : null,
-    cancelled: wasCancelled,
+    cancelled: wasCancelled || pauseReason === 'linea_eliminada',
     // Cortada por tiempo (no cancelada, no pausa por límite): quedó 'pausada'/'auto_resume'
     // y la sigue el cron → el navegador debe soltar el control (no manejarla en paralelo).
     handedOff: !wasCancelled && timedOut && !pauseReason,

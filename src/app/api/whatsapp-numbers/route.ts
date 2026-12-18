@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/db';
+import { stopCampaignsUsingLine } from '@/lib/campaigns/line-removal';
 import { getSessionAgent } from '@/lib/current-agent';
 import { encryptSecret, isSecretEncryptionConfigured } from '@/lib/secure-secret';
 import { numbersQuota } from '@/lib/wa-numbers';
@@ -216,9 +217,18 @@ export async function DELETE(request: Request) {
     }
   }
 
+  // Primero las campañas que todavía tienen que salir por esta línea.
+  let stopped: string[];
+  try {
+    stopped = await stopCampaignsUsingLine(session.tenant_id, id);
+  } catch (err) {
+    console.error('[whatsapp-numbers] No se pudieron detener las campañas de la línea:', (err as Error).message);
+    return new NextResponse('No se pudo revisar si hay campañas en curso por esta línea, así que no se eliminó. Probá de nuevo.', { status: 500 });
+  }
+
   const { error: delErr } = await supabaseAdmin.from('whatsapp_numbers')
     .delete().eq('id', id).eq('tenant_id', session.tenant_id);
   if (delErr) return new NextResponse(delErr.message, { status: 500 });
 
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, stopped_campaigns: stopped });
 }

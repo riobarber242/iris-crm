@@ -7,6 +7,8 @@ import { templateStatus } from '@/lib/template-status';
 import { motivoDeFallo } from '@/lib/meta-error';
 import ClickAutoReplyPanel from '@/components/ClickAutoReplyPanel';
 import CampaignResults from '@/components/CampaignResults';
+import { CampaignLine, type SenderLine } from '@/components/ui/CampaignLine';
+import { ChannelBadge } from '@/components/ui/ChannelBadge';
 
 type Campaign = {
   id: string;
@@ -25,6 +27,8 @@ type Campaign = {
   // habitual (cada contacto recibe por su propia línea), que es el comportamiento
   // de todas las campañas anteriores a este cambio.
   sender_number_ids: string[] | null;
+  // Nombres de esas líneas (los agrega el GET).
+  sender_lines?: SenderLine[];
   status: 'borrador' | 'enviando' | 'completada' | 'pausada' | 'cancelada';
   sent_count: number;
   created_at: string;
@@ -321,7 +325,7 @@ function toResults(c: Campaign, sent: number) {
     id: c.id, name: c.name, sent, target_total: c.target_total,
     delivered_count: c.delivered_count, read_count: c.read_count, failed_count: c.failed_count,
     btn1_count: c.btn1_count, btn2_count: c.btn2_count, btn3_count: c.btn3_count ?? 0,
-    button_labels: c.button_labels,
+    button_labels: c.button_labels, sender_lines: c.sender_lines,
   };
 }
 
@@ -899,15 +903,18 @@ export default function CampanasClient() {
     // puede mostrar en el paso 1, y dejarla tildada trabaría el relanzamiento con
     // una selección invisible. Si `lines` todavía no cargó, se respeta lo guardado
     // tal cual (nunca ensanchamos la audiencia por una carrera de red).
+    const eliminadas = new Set((c.sender_lines ?? []).filter((l) => l.removed).map((l) => l.id));
     const savedLines = lines.length === 0
-      ? guardadas
+      ? guardadas.filter((id) => !eliminadas.has(id))
       : guardadas.filter((id) => selectableLines.some((l) => l.id === id));
 
     // Si la campaña tenía línea y el saneo la descartó (se desactivó o perdió la
     // WABA), NO caemos a 'habitual': eso sacaría toda restricción de línea y el
     // relanzamiento saldría a la base entera. Dejamos 'elegidas' sin nada tildado,
     // así stepBlocker(1) obliga a elegir emisora a mano.
-    const emisoraDescartada = guardadas.length > 0 && savedLines.length === 0;
+    // Detenida porque le borraron la línea: siempre hay que elegir de nuevo.
+    const lineaEliminada = c.paused_reason === 'linea_eliminada';
+    const emisoraDescartada = (guardadas.length > 0 || lineaEliminada) && savedLines.length === 0;
     setSenderMode(savedLines.length > 0 || emisoraDescartada ? 'elegidas' : 'habitual');
     setSenderLineIds(savedLines);
 
@@ -917,8 +924,10 @@ export default function CampanasClient() {
     const eraLegacy = !(Array.isArray(c.sender_number_ids) && c.sender_number_ids.length > 0)
       && (Array.isArray(c.target_number_ids) ? c.target_number_ids.length > 0 : !!c.target_number_id);
     setAvisoConversion(
-      emisoraDescartada
-        ? 'La línea que usaba esta campaña ya no está disponible (inactiva o sin WABA). Elegí desde qué línea la relanzás.'
+      lineaEliminada
+        ? 'La campaña se detuvo porque se eliminó una de sus líneas. Elegí desde qué línea la relanzás.'
+        : emisoraDescartada
+        ? 'La línea que usaba esta campaña ya no está disponible (eliminada, inactiva o sin WABA). Elegí desde qué línea la relanzás.'
         : eraLegacy && c.target_scope !== 'solo_lineas'
           ? 'Esta campaña usaba el filtro por línea anterior. Al relanzarla pasa al modo nuevo: además de los contactos de esa línea se suman los que no tienen línea asignada. Revisá el total en el paso Destinatarios.'
           : '',
@@ -1065,6 +1074,35 @@ export default function CampanasClient() {
       lineName={(id) => lines.find((l) => l.id === id)?.label ?? 'otra línea'}
     />
   );
+  const lineLabel = (id: string) => lines.find((l) => l.id === id)?.label ?? 'Línea eliminada';
+  const mainLine = lines.find((l) => l.is_default && l.active);
+  // "Sale desde", bien a la vista antes de lanzar.
+  const senderBox = (
+    <div data-testid="sender-box" style={{ borderRadius: '14px', padding: '16px 18px', border: '2px solid #1a1a1a', background: '#fff', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+      <p style={{ fontSize: '12px', fontWeight: 800, color: '#777', margin: 0, textTransform: 'uppercase', letterSpacing: '0.04em' }}>Sale desde</p>
+      {senderIds.length > 0 ? (
+        <>
+          {senderIds.map((id) => (
+            <span key={id} style={{ fontSize: '18px', fontWeight: 900, color: '#000' }}><ChannelBadge telegram={false} label={lineLabel(id)} size={20} /></span>
+          ))}
+          {senderIds.length > 1 && (
+            <p style={{ fontSize: '12px', color: '#777', margin: 0, lineHeight: 1.5 }}>Cada contacto recibe por la suya. Los que no son de ninguna de estas reciben por {lineLabel(senderIds[0])}.</p>
+          )}
+        </>
+      ) : (
+        <>
+          <span style={{ fontSize: '18px', fontWeight: 900, color: '#000' }}><ChannelBadge telegram={false} label="Línea habitual de cada contacto" size={20} /></span>
+          {audience?.byLine.map((l) => (
+            <span key={l.id ?? 'sin'} style={{ fontSize: '13px', color: '#333' }}>
+              {l.id
+                ? <><strong>{lineLabel(l.id)}</strong> · {contactos(l.count)}</>
+                : <><strong>{mainLine?.label ?? 'Línea principal'}</strong> · {contactos(l.count)} sin línea asignada (salen por la principal)</>}
+            </span>
+          ))}
+        </>
+      )}
+    </div>
+  );
   const canLaunch = !launching && !!audience && audience.total > 0;
 
   function canAdvance(): boolean { return stepBlocker(step) === ''; }
@@ -1154,7 +1192,7 @@ export default function CampanasClient() {
       // Auto-resume: /send corta por presupuesto de tiempo en campañas grandes y
       // devuelve done:false; lo re-llamamos hasta done:true (saltea a los ya
       // intentados server-side). El guard es un backstop ante un bucle inesperado.
-      let done = false, guard = 0, sentTotal = 0, total = 0, pausedByLimit = false, handedOff = false;
+      let done = false, guard = 0, sentTotal = 0, total = 0, pausedByLimit = false, handedOff = false, lineRemoved = false;
       while (!done) {
         if (++guard > 300) throw new Error('El envío no terminó tras muchos reintentos; revisá el estado de la campaña.');
         const sendRes = await fetch('/api/campaigns/send', {
@@ -1164,6 +1202,8 @@ export default function CampanasClient() {
         if (!sendRes.ok) throw new Error(data?.error ?? 'Error al enviar la campaña.');
         sentTotal = data.sentTotal ?? data.sent ?? sentTotal;
         total     = data.total ?? total;
+        // Se borró su línea: quedó detenida y el aviso de la pantalla dice qué hacer.
+        if (data.reason === 'linea_eliminada') { lineRemoved = true; break; }
         if (data.cancelled) break;                                // el operador la detuvo: cortamos limpio
         // Cortada por tiempo: quedó 'pausada'/'auto_resume' y la sigue el cron. Soltamos
         // el control (no la manejamos en paralelo → evita doble envío) y avisamos.
@@ -1176,7 +1216,7 @@ export default function CampanasClient() {
       }
 
       if (handedOff) setLaunchQueued({ sent: sentTotal, total });
-      else setLaunchResult(pausedByLimit ? null : { sent: sentTotal, total });
+      else setLaunchResult(pausedByLimit || lineRemoved ? null : { sent: sentTotal, total });
       closeWizard();
       fetchCampaigns();
     } catch (e: any) {
@@ -1305,6 +1345,19 @@ export default function CampanasClient() {
           </p>
         </div>
       )}
+
+      {/* Se borró la línea: no retoma sola, hay que elegir otra. Queda a la vista hasta
+          que la relancen o la eliminen, sin importar el período del Historial. */}
+      {campaigns.filter((c) => c.status === 'cancelada' && c.paused_reason === 'linea_eliminada').map((c) => (
+        <div key={c.id} style={{ background: '#fff5f5', border: '1px solid #f0a0a0', borderRadius: '12px', padding: '12px 16px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <p style={{ flex: '1 1 260px', fontSize: '13px', color: '#a33a3a', fontWeight: 700, margin: 0, lineHeight: 1.5 }}>
+            ⛔ &quot;{c.name}&quot; se detuvo porque se eliminó una de sus líneas. Para seguir, elegí otra línea: los que ya la recibieron no se repiten.
+          </p>
+          <button type="button" onClick={() => openEditWizard(c)} style={{ background: '#1a1a1a', color: '#C8FF00', fontWeight: 800, fontSize: '12px', border: 'none', borderRadius: '10px', padding: '8px 14px', cursor: 'pointer' }}>
+            Elegir otra línea
+          </button>
+        </div>
+      ))}
 
       {/* Banners de pausa (estado en la base → visibles tras el poll de 10s aunque se
           haya cerrado la pestaña y reabierto). Uno por motivo. */}
@@ -1859,6 +1912,7 @@ export default function CampanasClient() {
           {step === 5 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <p style={{ fontSize: '15px', fontWeight: 800, color: '#000', margin: 0 }}>Revisá antes de lanzar</p>
+              {senderBox}
               {audienceBox}
               <div style={{ background: '#F8F8F8', borderRadius: '12px', padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px', color: '#333' }}>
                 <div><strong>Nombre:</strong> {name}</div>
@@ -1887,12 +1941,6 @@ export default function CampanasClient() {
                 {targetMode === 'individual' && (
                   <div><strong>No molestar:</strong> no se pueden elegir; siempre se excluyen al enviar.</div>
                 )}
-                <div>
-                  <strong>Sale desde:</strong>{' '}
-                  {senderIds.length === 0
-                    ? 'la línea habitual de cada contacto'
-                    : senderIds.map((id) => lines.find((l) => l.id === id)?.label ?? id).join(' · ')}
-                </div>
                 <div><strong>Ritmo:</strong> {intervalMin}–{intervalMax}s entre mensajes{pauseEvery && pauseSeconds ? ` · pausa de ${pauseSeconds}s cada ${pauseEvery}` : ''}</div>
                 <div><strong>Horario:</strong> {windowFrom}–{windowTo === '00:00' ? 'medianoche' : windowTo} (hora AR)</div>
                 {rampEnabled && <div><strong>Cronograma:</strong> {rampWeeks.map((n, i) => `S${i + 1} ${n}/día`).join(' · ')} (luego {rampWeeks[rampWeeks.length - 1]}/día)</div>}
@@ -2091,6 +2139,7 @@ export default function CampanasClient() {
                 {filterLabel(c.target_filter)} · {new Date(c.created_at).toLocaleDateString('es-AR')}
                 {c.template_name && <> · <code>{c.template_name}</code></>}
               </p>
+              <div style={{ marginTop: '4px' }}><CampaignLine lines={c.sender_lines} /></div>
             </div>
             {(() => {
               // 'auto_resume' es una continuación transitoria del cron: se muestra
@@ -2279,6 +2328,10 @@ export default function CampanasClient() {
                               {new Date(c.created_at).toLocaleDateString('es-AR')}
                               {c.template_name && <> · <code>{c.template_name}</code></>}
                             </p>
+                            <div style={{ marginTop: '4px' }}><CampaignLine lines={c.sender_lines} /></div>
+                            {c.paused_reason === 'linea_eliminada' && (
+                              <p style={{ fontSize: '12px', color: '#a33a3a', fontWeight: 600, margin: '3px 0 0 0' }}>Se detuvo porque se eliminó una de sus líneas.</p>
+                            )}
                           </div>
                           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                             {c.status === 'cancelada' && (

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motivoDeFallo } from '@/lib/meta-error';
+import { CampaignLine, type SenderLine } from '@/components/ui/CampaignLine';
 
 // Fila de chips de resultados de una campaña + el panel que se abre al tocar un
 // chip de botón o de fallidos (lista de contactos del grupo y limpieza). Se usa en
@@ -23,6 +24,7 @@ export type ResultsCampaign = {
   btn2_count: number | null;
   btn3_count?: number | null;
   button_labels?: string[];
+  sender_lines?: SenderLine[];
 };
 
 type FailureClass = 'invalido' | 'contacto_ok' | 'cuenta';
@@ -258,6 +260,7 @@ function ResultsPanel({ c, view, onClose, onChanged }: {
         <div>
           <p style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: '#000' }}>{title}</p>
           {subtitle && <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#6b6b6b' }}>{subtitle}</p>}
+          <div style={{ marginTop: '4px' }}><CampaignLine lines={c.sender_lines} /></div>
         </div>
         <button type="button" onClick={onClose} aria-label="Cerrar" style={{ background: 'none', border: 'none', color: '#aaa', fontSize: '15px', fontWeight: 700, cursor: 'pointer' }}>✕</button>
       </div>

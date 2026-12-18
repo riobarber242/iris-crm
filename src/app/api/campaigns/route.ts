@@ -4,6 +4,7 @@ import { isTargetScope } from '@/lib/campaigns/send-core';
 import { getSessionAgent } from '@/lib/current-agent';
 import { arMondayOf, startOfArDayISO } from '@/lib/campaigns/send-core';
 import { templateStatus } from '@/lib/template-status';
+import { attachSenderLines } from '@/lib/campaigns/sender-lines';
 import { templateButtonsFor, templateKey } from '@/lib/campaigns/results';
 
 // Valida y normaliza la ventana horaria (minutos AR). Solo mismo día: exige
@@ -271,6 +272,8 @@ export async function GET() {
   } catch (err) {
     console.warn('[campaigns GET] No se pudieron traer los botones de las plantillas:', err);
   }
+
+  await attachSenderLines(session.tenant_id, data ?? []);
 
   return NextResponse.json(data);
 }
