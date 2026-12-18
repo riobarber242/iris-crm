@@ -10,7 +10,7 @@ import { fileProblem, fileType, MAX_FILE_CAPTION } from '@/lib/chat-files';
 
 export const maxDuration = 60;
 
-// Paso 2 de "Adjuntar archivo": manda por WhatsApp o Telegram un archivo que el
+// Paso 2 de "Adjuntar": manda por WhatsApp o Telegram un archivo que el
 // navegador ya subió a Storage (ver ./upload).
 export async function POST(req: NextRequest) {
   try {

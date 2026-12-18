@@ -10,7 +10,7 @@ import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { fetchWithTimeout } from '@/lib/fetchWithTimeout';
-import { fileProblem, fileType, WHATSAPP_FILE_ACCEPT } from '@/lib/chat-files';
+import { fileProblem, fileType, goesAsPhoto, WHATSAPP_ACCEPT } from '@/lib/chat-files';
 import { useAuth } from '@/components/AuthProvider';
 import { Avatar } from '@/components/ProfileCard';
 import { searchEmojisEs } from '@/lib/emoji-es';
@@ -887,7 +887,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
   // Audio recording state
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
-  const [attachedFile, setAttachedFile] = useState<File | null>(null); // "Adjuntar archivo"
+  const [attachedFile, setAttachedFile] = useState<File | null>(null); // lo que sale como documento
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [showEmoji, setShowEmoji] = useState(false);
@@ -910,7 +910,6 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
   const supabaseRef = useRef<SupabaseClient | null>(null);
   const channelRef = useRef<any>(null);
   const qrPanelRef = useRef<HTMLDivElement | null>(null);
-  const imageInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<ComposerHandle | null>(null);
@@ -1301,29 +1300,23 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
     });
   }
 
-  function handleImageFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0] ?? null;
-    if (!file) return;
-    acceptImageFile(file);
-    e.target.value = '';
-  }
-
-  // "Adjuntar archivo": PDF, Word, Excel… Una foto elegida por acá sale como foto.
+  // "Adjuntar": una foto sale como foto y cualquier otro archivo, como documento.
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] ?? null;
     e.target.value = '';
     if (!file) return;
-    if (/^image\/(jpeg|png)$/.test(file.type)) return acceptImageFile(file);
-    const problem = fileProblem(file.name, file.size, isTelegram);
+    const photo = goesAsPhoto(file.type, isTelegram);
+    const problem = photo ? null : fileProblem(file.name, file.size, isTelegram);
     setSendError(problem);
     if (problem) return;
+    if (photo) return acceptImageFile(file);
     clearAudio(); clearImage();
     setAttachedFile(file);
   }
 
   // Pegar (Ctrl+V) una imagen del portapapeles en el chat: muestra la vista
   // previa (NO envía); el usuario confirma con el botón enviar. Reusa el mismo
-  // flujo que adjuntar archivo. Si el portapapeles trae texto, no interfiere.
+  // flujo que adjuntar una foto. Si el portapapeles trae texto, no interfiere.
   function handlePasteImage(e: React.ClipboardEvent) {
     const items = e.clipboardData?.items;
     if (!items) return;
@@ -1912,18 +1905,11 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
             ><span style={{ fontSize: '18px' }}>😊</span> Emoji</button>
             <button
               type="button"
-              onClick={() => { setShowActions(false); clearAudio(); imageInputRef.current?.click(); }}
-              style={actionItem}
-              onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
-              onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-            ><span style={{ fontSize: '18px' }}>🖼️</span> Adjuntar imagen</button>
-            <button
-              type="button"
               onClick={() => { setShowActions(false); fileInputRef.current?.click(); }}
               style={actionItem}
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar archivo</button>
+            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar</button>
             {/* Crear usuario casino: mismo gate que el botón de ContactHeader
                 (casino activo + el contacto aún no tiene usuario). */}
             {casinoDepositEnabled && !casinoUser && (
@@ -1970,8 +1956,7 @@ export default function ChatWindow({ contactId, isTelegram = false, cajaEnabled 
         )}
 
         {/* Hidden file inputs */}
-        <input ref={fileInputRef} type="file" accept={isTelegram ? undefined : `${WHATSAPP_FILE_ACCEPT},image/jpeg,image/png`} style={{ display: 'none' }} onChange={handleFileChange} />
-        <input ref={imageInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={handleImageFileChange} />
+        <input ref={fileInputRef} type="file" accept={isTelegram ? undefined : WHATSAPP_ACCEPT} style={{ display: 'none' }} onChange={handleFileChange} />
         <input ref={audioInputRef} type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleAudioFileChange} />
 
         {/* Error de envío visible (A3) */}

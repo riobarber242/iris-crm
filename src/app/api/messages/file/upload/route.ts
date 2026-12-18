@@ -4,7 +4,7 @@ import { supabaseAdmin } from '@/lib/db';
 import { getSessionAgent } from '@/lib/current-agent';
 import { fileProblem, fileType } from '@/lib/chat-files';
 
-// Paso 1 de "Adjuntar archivo": da permiso para subir UN archivo directo a Storage.
+// Paso 1 de "Adjuntar": da permiso para subir UN archivo directo a Storage.
 // No pasa por acá porque Vercel corta los pedidos de más de 4,5 MB.
 export async function POST(req: NextRequest) {
   const session = await getSessionAgent();

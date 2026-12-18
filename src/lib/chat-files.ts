@@ -1,4 +1,4 @@
-// Reglas de "Adjuntar archivo" en el chat. Las usan el navegador (avisa antes de subir)
+// Reglas de "Adjuntar" en el chat. Las usan el navegador (avisa antes de subir)
 // y el servidor (que es el que decide).
 
 export const MAX_FILE_MB = 20;
@@ -16,7 +16,14 @@ const WHATSAPP_MIME: Record<string, string> = {
   txt:  'text/plain',
   csv:  'text/plain', // como text/csv WhatsApp lo rechaza
 };
-export const WHATSAPP_FILE_ACCEPT = Object.keys(WHATSAPP_MIME).map((e) => `.${e}`).join(',');
+export const WHATSAPP_ACCEPT = `${Object.keys(WHATSAPP_MIME).map((e) => `.${e}`).join(',')},image/*`;
+
+// ¿Sale como foto o como documento? WhatsApp no acepta imágenes como documento: van
+// todas como foto. En Telegram las que no muestra como foto (gif, heic, svg…) van como
+// documento, que siempre llega.
+export function goesAsPhoto(mime: string, isTelegram: boolean): boolean {
+  return isTelegram ? /^image\/(jpeg|png|webp)$/.test(mime) : mime.startsWith('image/');
+}
 
 function extOf(filename: string): string {
   return filename.match(/\.([a-z0-9]{1,10})$/i)?.[1].toLowerCase() ?? '';
@@ -34,7 +41,7 @@ export function fileProblem(filename: string, size: number, isTelegram: boolean)
   if (!size) return 'El archivo está vacío.';
   if (size > MAX_FILE_MB * 1024 * 1024) return `El archivo pesa ${(size / 1024 / 1024).toFixed(1)} MB y el máximo es ${MAX_FILE_MB} MB.`;
   if (!isTelegram && !WHATSAPP_MIME[extOf(filename)]) {
-    return 'WhatsApp solo acepta PDF, Word, Excel, PowerPoint y texto (txt o csv).';
+    return 'WhatsApp solo acepta fotos, PDF, Word, Excel, PowerPoint y texto (txt o csv).';
   }
   return null;
 }
