@@ -1,0 +1,7 @@
+# Fines de línea: siempre LF, en el repo y en la carpeta de trabajo, sin depender de la
+# configuración de cada PC. Sin esto, un archivo guardado con CRLF aparece en GitHub
+# como cambiado entero.
+* text=auto eol=lf
+
+*.png binary
+*.wav binary
