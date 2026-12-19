@@ -46,6 +46,7 @@ const STAFF_PREFIXES = [
   '/api/agent/config',
   '/canal',           // canal de promos de Telegram; además, solo clientes habilitados
   '/api/canal',
+  '/api/comprobantes/resumen-canal', // montos de todo el negocio, por canal
 ];
 
 // Campañas: admin + agent siempre; operator solo con can_see_campaigns.

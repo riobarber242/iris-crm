@@ -11,6 +11,7 @@ import { resolveCasinoCreds } from '@/lib/casino/account';
 import { AUTO_MSG_FLAG_KEY, AUTO_MSG_TEMPLATE_KEY, AUTO_MSG_DEFAULT_TEMPLATE, renderAutoMsg } from '@/lib/auto-msg';
 import { insertMessage } from '@/lib/messages';
 import { resolveReplyAccount } from '@/lib/channels';
+import { cargaCanal } from '@/lib/carga-canal';
 import { sendTelegramReply } from '@/lib/telegram/send';
 import { broadcastComprobanteChange, broadcastMovimientoChange } from '@/lib/realtime-broadcast';
 import type { SessionPayload } from '@/lib/session';
@@ -159,7 +160,7 @@ export async function POST(request: Request) {
   // El mensaje debe ser de este tenant (defensa server-side).
   const { data: msg, error: msgErr } = await supabaseAdmin
     .from('messages')
-    .select('id, contact_id, role, content')
+    .select('id, contact_id, role, content, channel, whatsapp_number_id, telegram_account_id')
     .eq('id', messageId)
     .eq('tenant_id', session.tenant_id)
     .single();
@@ -199,8 +200,17 @@ export async function POST(request: Request) {
     tenant_id:         session.tenant_id,
   };
 
+  // Por dónde entró, solo para cargas. Si no se sabe, o no se puede guardar, la carga se
+  // crea igual y queda "sin dato".
+  const canal = tipo === 'carga' ? await cargaCanal(session.tenant_id, msg) : null;
+
   let { data, error } = await supabaseAdmin
-    .from('comprobantes').insert(insertPayload).select('*').single();
+    .from('comprobantes').insert({ ...insertPayload, ...canal }).select('*').single();
+  if (error && canal && error.code !== '23505') { // 23505 = ese mensaje ya tiene su carga
+    console.error('[comprobantes] No se pudo guardar el canal, se crea sin ese dato:', error.message);
+    ({ data, error } = await supabaseAdmin
+      .from('comprobantes').insert(insertPayload).select('*').single());
+  }
 
   // Degradación elegante: si faltan columnas nuevas (tipo/source_message_id)
   // porque las migraciones no se corrieron, reintentamos sin ellas. Sin

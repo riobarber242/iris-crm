@@ -9,6 +9,7 @@ import { formatRelativeTime } from '@/lib/formatRelativeTime';
 import { thumbUrl } from '@/lib/thumb';
 import PdfPreview from '@/components/PdfPreview';
 import { safePad } from '@/lib/safe-area';
+import { canalLabel } from '@/lib/canal-label';
 
 // Detecta si el comprobante es un PDF (preview con pdf.js en vez de <img>).
 const isPdfUrl = (u: string | null | undefined) => !!u && /\.pdf(\?|$)/i.test(u);
@@ -36,6 +37,9 @@ type ComprobanteItem = {
   // 'unknown' = no se pudo confirmar si entró → se resuelve a mano.
   casino_deposit_state?: 'in_flight' | 'unknown' | 'done' | null;
   casino_deposit_started_at?: string | null;
+  // Por dónde entró la carga. Null = sin dato (anteriores al registro).
+  canal?: string | null;
+  canal_cuenta_nombre?: string | null;
   contacts: { name: string | null; phone: string; casino_username: string | null } | null;
 };
 
@@ -230,6 +234,9 @@ const ComprobanteCard = React.memo(function ComprobanteCard({
         {/* Row 2: fecha + monto + bono */}
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ fontSize: '12px', color: '#888' }} title={new Date(item.created_at).toLocaleString('es-AR')}>{formatRelativeTime(item.created_at)}</span>
+          {tipo === 'carga' && (
+            <span title="Por dónde entró la carga" style={{ fontSize: '12px', color: '#666' }}>{canalLabel(item.canal, item.canal_cuenta_nombre)}</span>
+          )}
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
             <span style={{ fontSize: '15px', fontWeight: 900, color: (!item.monto || item.monto === 0) ? '#E53935' : '#111' }}>${item.monto ?? 0}</span>
             {!!item.bono && item.bono > 0 && (
