@@ -27,7 +27,7 @@ async function load({ params }: Ctx): Promise<{ denied: NextResponse } | { sessi
   const { id } = await params;
   if (!UUID.test(id)) return { denied: fail('No encontrada', 404) };
   const { data, error } = await supabaseAdmin
-    .from('telegram_channel_posts').select(POST_COLS).eq('id', id).eq('tenant_id', access.session.tenant_id).maybeSingle();
+    .from('telegram_channel_posts').select(POST_COLS).eq('id', id).eq('tenant_id', access.session.tenant_id).is('deleted_at', null).maybeSingle();
   if (error) return { denied: fail('No se pudo leer la publicación. Probá de nuevo.', 500) };
   if (!data) return { denied: fail('No encontrada', 404) };
   return canReschedule(data) ? { session: access.session, row: data } : { denied: fail(GONE, 409) };

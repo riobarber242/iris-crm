@@ -28,10 +28,15 @@ export function readDraft(body: any, tenantId: string, current: string | null): 
   return { text, photo_path, button_text: button || null, button_url: button ? buttonLink(buttonUrl) : null };
 }
 
+// Se cortó a mitad de camino: no se sabe si salió.
+const isStuck = (row: PostRow) => row.status === 'enviando' && Date.now() - new Date(row.started_at ?? row.created_at).getTime() > STUCK_MS;
+
+// Lo programado se cancela, no se elimina; y lo que está saliendo se deja terminar.
+export const isDeletable = (row: PostRow) => row.status !== 'programada' && (row.status !== 'enviando' || isStuck(row));
+
 export function toView(row: PostRow, channels: Channel[], photos: Map<string, string>) {
   const channel = channels.find((c) => c.id === row.channel_id);
-  // Se cortó a mitad de camino: tampoco se sabe si salió.
-  const stuck = row.status === 'enviando' && Date.now() - new Date(row.started_at ?? row.created_at).getTime() > STUCK_MS;
+  const stuck = isStuck(row);
   const place = channel && (channel.username ?? `c/${String(channel.chat_id).replace(/^-100/, '')}`);
   return {
     id: row.id, text: row.text, button_text: row.button_text, button_url: row.button_url,
@@ -41,6 +46,7 @@ export function toView(row: PostRow, channels: Channel[], photos: Map<string, st
     by: row.created_by_name, edited_by: row.updated_by !== row.created_by ? row.updated_by_name : null,
     channel: channel?.title ?? 'Canal', channel_removed: !!channel?.removed_at,
     scheduled_at: row.scheduled_at, version: row.updated_at, editable: canReschedule(row),
+    deletable: isDeletable(row), in_channel: !!row.telegram_message_id,
     link: row.telegram_message_id && place ? `https://t.me/${place}/${row.telegram_message_id}` : null,
   };
 }

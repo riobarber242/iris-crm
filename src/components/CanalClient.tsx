@@ -10,7 +10,7 @@ type Channel = { id: string; title: string; username: string | null };
 type Post = {
   id: string; text: string; button_text: string | null; button_url: string | null; has_photo: boolean; photo_url: string | null;
   status: PostStatus; error: string | null; at: string; by: string | null; edited_by: string | null; channel: string; channel_removed: boolean; link: string | null;
-  scheduled_at: string | null; version: string; editable: boolean;
+  scheduled_at: string | null; version: string; editable: boolean; deletable: boolean; in_channel: boolean;
 };
 
 const STATUS: Record<PostStatus, { label: string; color: string; bg: string }> = {
@@ -71,6 +71,10 @@ export default function CanalClient() {
   const [scheduled,  setScheduled]  = useState<Post[]>([]);
   const [cursor,     setCursor]     = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<string | null>(null);
+  // refused: Telegram no la borró; se ofrece sacarla solo del historial.
+  const [deleting,   setDeleting]   = useState<{ post: Post; error?: string; refused?: boolean } | null>(null);
+  const [refresh,    setRefresh]    = useState<'' | 'loading' | 'done'>('');
+  const [historyNote, setHistoryNote] = useState('');
   const formRef = useRef<HTMLDivElement>(null);
   // Se mira en la lista recién leída: el canal pudo cambiar con la edición abierta.
   const moving = !!editing && (scheduled.find((p) => p.id === editing.id) ?? editing).channel_removed;
@@ -83,23 +87,57 @@ export default function CanalClient() {
   const attempt = useRef<{ id: string; photoPath: string | null } | null>(null);
   const busy = useRef(false);
 
-  const load = useCallback(async (before?: string) => {
+  const load = useCallback(async (before?: string): Promise<boolean> => {
     try {
       const res = await fetchWithTimeout(`/api/canal${before ? `?before=${encodeURIComponent(before)}` : ''}`, { cache: 'no-store' });
       const data = await res.json().catch(() => null);
-      if (!res.ok || !data) { setLoadError(data?.error ?? 'No se pudo leer el canal.'); return; }
+      if (!res.ok || !data) { setLoadError(data?.error ?? 'No se pudo leer el canal.'); return false; }
       setLoadError('');
       setChannel(data.channel);
       setMore(data.more);
       setCursor(data.cursor);
       if (!before) setScheduled(data.scheduled);
       setPosts((prev) => (before ? [...(prev ?? []), ...data.posts] : data.posts));
+      return true;
     } catch {
       setLoadError('Error de red. Probá de nuevo.');
+      return false;
     }
   }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => () => { if (photo?.file && photo.url) URL.revokeObjectURL(photo.url); }, [photo]);
+
+  useEffect(() => {
+    if (refresh !== 'done') return;
+    const timer = setTimeout(() => setRefresh(''), 2500);
+    return () => clearTimeout(timer);
+  }, [refresh]);
+
+  async function reload() {
+    setRefresh('loading'); setHistoryNote('');
+    setRefresh(await load() ? 'done' : ''); // si falló, se ve el motivo
+  }
+
+  async function deletePost() {
+    if (!deleting || busy.current) return;
+    busy.current = true; setSending(true);
+    const { post, refused } = deleting;
+    const res = await fetchWithTimeout(`/api/canal/${post.id}/eliminar`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ onlyHistory: !!refused }),
+    }, 30_000).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    if (data?.result) {
+      setPosts((prev) => prev?.filter((p) => p.id !== post.id) ?? null);
+      setScheduled((prev) => prev.filter((p) => p.id !== post.id));
+      if (editing?.id === post.id) clear();
+      setDeleting(null);
+      setHistoryNote(data.result === 'telegram' ? `Eliminada de "${post.channel}" y del historial.`
+        : data.result === 'ya_no_estaba' ? 'Ya no estaba en Telegram. Se sacó del historial.' : 'Se sacó del historial.');
+    } else {
+      setDeleting({ post, refused: refused || !!data?.onlyHistory, error: data?.error ?? 'Se cortó la conexión. Probá de nuevo: no pasa nada si ya se había borrado.' });
+    }
+    setSending(false); busy.current = false;
+  }
 
   function edit(change: () => void) {
     attempt.current = null; setNote(null); change();
@@ -241,6 +279,9 @@ export default function CanalClient() {
               )}
             </div>
           )}
+          {p.deletable && !(p.editable && pendingIds.has(p.id)) && (
+            <button type="button" onClick={() => { setHistoryNote(''); setDeleting({ post: p }); }} disabled={sending} style={{ ...plain, alignSelf: 'flex-start', padding: '7px 12px', fontSize: '12px', color: '#b3261e', marginTop: '3px' }}>Eliminar</button>
+          )}
         </div>
       </article>
     );
@@ -327,13 +368,36 @@ export default function CanalClient() {
       <section style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
           <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 900, color: '#111' }}>Historial</h2>
-          <button type="button" onClick={() => load()} style={{ ...plain, padding: '7px 12px', fontSize: '12px' }}>Actualizar</button>
+          <button type="button" aria-live="polite" onClick={reload} disabled={refresh === 'loading'} style={{ ...plain, padding: '7px 12px', fontSize: '12px', minWidth: '112px', ...(refresh === 'done' ? { color: '#1a7a3a' } : {}) }}>
+            {refresh === 'loading' ? 'Actualizando…' : refresh === 'done' ? 'Actualizado ✓' : 'Actualizar'}
+          </button>
         </div>
+        {historyNote && <p role="status" style={{ margin: 0, fontSize: '13.5px', fontWeight: 700, color: '#1a7a3a' }}>{historyNote}</p>}
         {loadError && <p style={{ margin: 0, fontSize: '13px', color: '#c0392b' }}>{loadError}</p>}
         {history.length === 0 && <p style={{ margin: 0, fontSize: '13.5px', color: '#999' }}>Todavía no se publicó nada.</p>}
         {history.map(card)}
         {more && <button type="button" onClick={() => load(cursor ?? undefined)} style={{ ...plain, alignSelf: 'center' }}>Ver más</button>}
       </section>
+
+      {deleting && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="canal-eliminar" style={{ background: '#fff', borderRadius: '18px', padding: '20px', width: '100%', maxWidth: '420px', maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
+            <h3 id="canal-eliminar" style={{ margin: 0, fontSize: '17px', fontWeight: 900, color: '#111' }}>{deleting.refused ? '¿Sacarla solo del historial?' : '¿Eliminar esta publicación?'}</h3>
+            <p style={{ margin: 0, background: '#f5f5f5', borderRadius: '10px', padding: '10px 12px', fontSize: '13.5px', color: '#222', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '90px', overflowY: 'auto' }}>{deleting.post.text || '📷 Foto sin texto'}</p>
+            {deleting.error && <p role="alert" style={{ margin: 0, fontSize: '13.5px', fontWeight: 700, color: '#b3261e' }}>{deleting.error}</p>}
+            <p style={{ margin: 0, fontSize: '13.5px', color: '#555' }}>
+              {deleting.refused ? <>En Telegram, la publicación en &quot;{deleting.post.channel}&quot; va a <b>seguir visible</b>.</>
+                : deleting.post.in_channel ? <>Se borra del canal <b>&quot;{deleting.post.channel}&quot;</b> para todos y sale del historial. No se puede deshacer.</>
+                : deleting.post.status === 'a_revisar' ? <>Sale solo del historial. No se sabe si llegó a &quot;{deleting.post.channel}&quot;: fijate y, si está, borrala ahí.</>
+                : 'No está en el canal: sale solo del historial.'}
+            </p>
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => setDeleting(null)} disabled={sending} style={plain}>Cancelar</button>
+              <button type="button" onClick={deletePost} disabled={sending} style={{ ...plain, border: '1px solid #b3261e', background: sending ? '#e0a5a1' : '#b3261e', color: '#fff' }}>{sending ? 'Eliminando…' : deleting.refused ? 'Sacar del historial' : 'Sí, eliminar'}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {confirming && channel && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>

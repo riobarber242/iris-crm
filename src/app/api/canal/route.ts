@@ -12,7 +12,7 @@ import { fail, readDraft, signedPhotos, toView } from '@/lib/telegram/channel-vi
 //
 // GET  ?before=cursor → { channel, posts, more, cursor, scheduled }
 // POST { requestId, channelId, text, photoPath, buttonText, buttonUrl, scheduledAt? } → { post }
-// Editar y cancelar lo programado: /api/canal/[id].
+// Editar y cancelar lo programado: /api/canal/[id]. Eliminar: /api/canal/[id]/eliminar.
 
 export const maxDuration = 60;
 
@@ -28,7 +28,7 @@ export async function GET(request: Request) {
   if (before && Number.isNaN(Date.parse(before))) return fail('Fecha inválida', 400);
 
   try {
-    const posts = () => supabaseAdmin.from('telegram_channel_posts').select(POST_COLS).eq('tenant_id', tenantId);
+    const posts = () => supabaseAdmin.from('telegram_channel_posts').select(POST_COLS).eq('tenant_id', tenantId).is('deleted_at', null);
     // Por último cambio y no por creación: una programada hace días aparece arriba cuando sale.
     let q = posts().neq('status', 'programada');
     if (before) q = q.lt('updated_at', before);
