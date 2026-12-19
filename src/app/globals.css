@@ -307,7 +307,8 @@ button, input, textarea, select {
 
   /* Conversaciones: filas más compactas (estilo WhatsApp, un poco más grande)
      para que entren más en pantalla. Mismo estilo visual, menos alto. */
-  .conv-list    { gap: 8px !important; }
+  /* El lugar de abajo es para la burbuja de Iris AI: si no, tapa la última conversación. */
+  .conv-list    { gap: 8px !important; padding-bottom: 72px !important; }
   .conv-row     { padding: 8px 12px !important; border-radius: 12px !important; }
   .conv-preview { margin-top: 4px !important; padding: 5px 8px !important; }
 }

@@ -7,8 +7,8 @@ export const safePad = (y: number, x = y, bottom = y) =>
   `calc(${y}px + var(--sat)) calc(${x}px + var(--sar)) calc(${bottom}px + var(--sab)) calc(${x}px + var(--sal))`;
 
 // Lo mismo en números, para lo que se posiciona por código.
-export function safeInsets(): { top: number; bottom: number } {
+export function safeInsets(): { top: number; right: number; bottom: number } {
   const css = getComputedStyle(document.documentElement);
   const px = (name: string) => parseFloat(css.getPropertyValue(name)) || 0;
-  return { top: px('--sat'), bottom: px('--sab') };
+  return { top: px('--sat'), right: px('--sar'), bottom: px('--sab') };
 }

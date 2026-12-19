@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import { safeInsets } from '@/lib/safe-area';
 
 // ── Chat flotante de Iris AI ──────────────────────────────────────────────
@@ -30,6 +31,11 @@ const DRAG_THRESHOLD = 8;        // px (mouse): menos = tap (abre el chat), más
 const TOUCH_DRAG_THRESHOLD = 12; // px (touch): umbral más alto para no confundir tap con drag
 const MAX_Z = 2147483000; // z-index para pantalla completa (por encima de todo)
 
+// Burbuja: más chica en el celular para tapar menos. Va encima del contenido del panel
+// (máx. 200) pero debajo de las ventanas emergentes (desde 990) y del visor de fotos.
+const BUBBLE_MOBILE = 52, BUBBLE_DESKTOP = 60;
+const BUBBLE_Z = 900;
+
 const ORANGE = '#F97316';
 const DARK = '#0a0a0a';
 
@@ -57,6 +63,20 @@ export default function IrisChat() {
   const [recording, setRecording] = useState(false);
   const [pendingAudio, setPendingAudio] = useState<{ blob: Blob; url: string; mime: string } | null>(null);
 
+  const [isMobile, setIsMobile] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia(`(max-width: ${MOBILE_BP - 1}px)`);
+    const sync = () => setIsMobile(mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+  const bubble = isMobile ? BUBBLE_MOBILE : BUBBLE_DESKTOP;
+  // En el celular no se muestra dentro de un chat (clientes o interno): tapa el micrófono y
+  // el botón de enviar. Sigue en el resto del panel.
+  const pathname = usePathname() ?? '';
+  const hidden = isMobile && /^\/(conversaciones\/[^/]+|chat-interno)$/.test(pathname);
+
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const messagesRef = useRef<Msg[]>([]);
@@ -78,7 +98,9 @@ export default function IrisChat() {
       const p = localStorage.getItem('iris-chat-pos');
       if (p) {
         const v = JSON.parse(p);
-        if (typeof v?.right === 'number' && typeof v?.bottom === 'number') setPos(v);
+        // Una posición guardada fuera de la pantalla (otro tamaño) no sirve: queda la de siempre.
+        const fits = (n: unknown, max: number) => typeof n === 'number' && n >= 0 && n <= max - BUBBLE_MOBILE;
+        setPos(fits(v?.right, window.innerWidth) && fits(v?.bottom, window.innerHeight) ? v : defaultPos());
       }
     } catch {}
 
@@ -117,13 +139,13 @@ export default function IrisChat() {
   const startDrag = useCallback((sx: number, sy: number, opts: { elW: number; elH: number; onTap?: () => void; threshold?: number }) => {
     const inset = safeInsets();
     const lowest = inset.bottom + Math.min(inset.bottom, 8); // igual que `bottom` en el render
-    const startRight = pos.right, startBottom = Math.max(pos.bottom, lowest);
+    const startRight = Math.max(pos.right, inset.right), startBottom = Math.max(pos.bottom, lowest);
     let moved = 0;
     const apply = (cx: number, cy: number) => {
       const dx = cx - sx, dy = cy - sy;
       moved = Math.max(moved, Math.hypot(dx, dy));
       setPos({
-        right:  clamp(startRight - dx, 0, Math.max(0, window.innerWidth - opts.elW)),
+        right:  clamp(startRight - dx, inset.right, Math.max(inset.right, window.innerWidth - opts.elW)),
         bottom: clamp(startBottom - dy, lowest, Math.max(lowest, window.innerHeight - opts.elH - inset.top)),
       });
     };
@@ -356,20 +378,20 @@ export default function IrisChat() {
       `}</style>
 
       {/* Burbuja flotante — draggable (mouse + touch); tap para abrir */}
-      {!open && (
+      {!open && !hidden && (
         <button
-          onMouseDown={(e) => { if (e.button !== 0) return; e.preventDefault(); startDrag(e.clientX, e.clientY, { elW: 60, elH: 60, onTap: openChat }); }}
-          onTouchStart={(e) => { const t = e.touches[0]; if (!t) return; startDrag(t.clientX, t.clientY, { elW: 60, elH: 60, onTap: openChat, threshold: TOUCH_DRAG_THRESHOLD }); }}
+          onMouseDown={(e) => { if (e.button !== 0) return; e.preventDefault(); startDrag(e.clientX, e.clientY, { elW: bubble, elH: bubble, onTap: openChat }); }}
+          onTouchStart={(e) => { const t = e.touches[0]; if (!t) return; startDrag(t.clientX, t.clientY, { elW: bubble, elH: bubble, onTap: openChat, threshold: TOUCH_DRAG_THRESHOLD }); }}
           aria-label="Abrir Iris AI (arrastrá para mover)"
           style={{
-            position: 'fixed', right: `max(${pos.right}px, var(--sar))`, bottom, zIndex: 1200,
-            width: '60px', height: '60px', borderRadius: '50%',
+            position: 'fixed', right: `max(${pos.right}px, var(--sar))`, bottom, zIndex: BUBBLE_Z,
+            width: `${bubble}px`, height: `${bubble}px`, borderRadius: '50%',
             background: DARK, border: `2px solid ${ORANGE}`, cursor: 'grab', touchAction: 'none',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             boxShadow: '0 6px 22px rgba(0,0,0,0.4)',
           }}
         >
-          <Bolt size={28} />
+          <Bolt size={isMobile ? 24 : 28} />
         </button>
       )}
 
