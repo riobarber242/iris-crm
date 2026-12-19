@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { callTelegram, TelegramApiError } from '@/lib/telegram/client';
+import { countScheduled } from '@/lib/telegram/channel-publish';
 import { channelReason, channelToken, inspectChannel, requireChannelAdmin, tenantChannels, type ChannelInfo } from '@/lib/telegram/channel';
 
 type Candidate = { title: string; addedBy: string | null };
@@ -20,7 +21,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     if (typed) {
       const name = typed.match(/^(?:https?:\/\/)?(?:t\.me\/|@)?([A-Za-z][A-Za-z0-9_]{3,31})\/?$/)?.[1];
       if (!name) return fail('Escribí el @nombre del canal. Si es privado, usá "Buscar canales".', 400);
-      return NextResponse.json({ channels: [{ ...(await inspectChannel(config, `@${name}`)), added_by: null }], problems: [] });
+      return NextResponse.json({ channels: [{ ...(await inspectChannel(config, `@${name}`)), added_by: null }], problems: [], scheduled: await countScheduled(tenantId) });
     }
 
     // Los últimos 100 avisos. Telegram los guarda 24 h y leerlos así no los gasta.
@@ -47,7 +48,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
         problems.push({ title: c.title, error: (err as Error).message });
       }
     }));
-    return NextResponse.json({ channels, problems });
+    return NextResponse.json({ channels, problems, scheduled: await countScheduled(tenantId) });
   } catch (err) {
     return fail(err instanceof TelegramApiError ? channelReason(err) : (err as Error).message, 409);
   }

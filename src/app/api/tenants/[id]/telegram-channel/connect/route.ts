@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/db';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { inspectChannel, requireChannelAdmin } from '@/lib/telegram/channel';
+import { warnChannelChanged } from '@/lib/telegram/channel-publish';
 
 // Conecta un canal (o cambia el que había): { chat_id, title }. `title` es el nombre que se
 // mostró al confirmar. Se vuelve a preguntar todo a Telegram: nada de lo que mande la
@@ -31,6 +32,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       session: access.session, tenantId, action: ACTIVITY.CHANNEL_CONFIGURED,
       objectType: 'telegram_channel', objectId: data.channel_id, details: { canal: info.title },
     });
+    await warnChannelChanged(tenantId, { id: data.channel_id, title: info.title });
     return NextResponse.json({ channel: { chat_id: info.chat_id, title: info.title, username: info.username } });
   } catch (err) {
     return fail((err as Error).message, 409);

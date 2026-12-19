@@ -8,7 +8,7 @@ import { TelegramIcon } from '@/components/ui/TelegramIcon';
 
 type Connected = { chat_id: number; title: string; username: string | null };
 type Found = Connected & { members: number | null; added_by: string | null };
-type View = { enabled: boolean; bot_username?: string | null; channel?: Connected | null };
+type View = { enabled: boolean; bot_username?: string | null; channel?: Connected | null; scheduled?: number };
 type Open = 'token' | 'remove' | 'find' | null;
 
 const btn: React.CSSProperties = {
@@ -30,7 +30,7 @@ export default function AdminTenantChannel({ tenantId }: { tenantId: string }) {
   const [open, setOpen] = useState<Open>(null);
   const [token, setToken] = useState('');
   const [name, setName] = useState('');
-  const [found, setFound] = useState<{ channels: Found[]; problems: { title: string; error: string }[] } | null>(null);
+  const [found, setFound] = useState<{ channels: Found[]; problems: { title: string; error: string }[]; scheduled: number } | null>(null);
   const [chosen, setChosen] = useState<Found | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -124,6 +124,10 @@ export default function AdminTenantChannel({ tenantId }: { tenantId: string }) {
           )}
         </div>
 
+        {open === 'remove' && !!view.scheduled && (
+          <p style={{ ...small, color: '#b45309', fontWeight: 700 }}>{view.scheduled === 1 ? 'Hay 1 publicación programada y no va' : `Hay ${view.scheduled} publicaciones programadas y no van`} a salir.</p>
+        )}
+
         {open === 'token' && (
           <form onSubmit={(e) => { e.preventDefault(); saveToken(); }} style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <input
@@ -150,7 +154,7 @@ export default function AdminTenantChannel({ tenantId }: { tenantId: string }) {
             ))}
             {found?.problems.map((p, i) => <p key={i} style={{ ...small, color: '#b45309' }}><b>{p.title}:</b> {p.error}</p>)}
             {found && !found.channels.length && !found.problems.length && (
-              <p style={small}>No encontré canales. Agregá @{bot} al canal como administrador y buscá de nuevo. Si lo agregaste hace más de 24 horas, sacalo y volvé a agregarlo.</p>
+              <p style={small}>No encontré canales. Si @{bot} ya está en el canal, sacalo y volvé a agregarlo como administrador, aunque lo hayas agregado recién. Si no está, agregalo. Después tocá &quot;Buscar canales&quot;.</p>
             )}
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button type="button" onClick={() => find('')} disabled={busy} style={btn}>Buscar canales</button>
@@ -168,6 +172,11 @@ export default function AdminTenantChannel({ tenantId }: { tenantId: string }) {
             <b style={{ fontSize: '17px', color: '#000', overflowWrap: 'anywhere' }}>{chosen.title}</b>
             <span style={small}>{kind(chosen)}{chosen.members !== null && ` · ${chosen.members} suscriptores`}</span>
             {channel && channel.chat_id !== chosen.chat_id && <p style={small}>Reemplaza a &quot;{channel.title}&quot;. Su historial queda guardado y podés volver cuando quieras.</p>}
+            {channel && channel.chat_id !== chosen.chat_id && !!found?.scheduled && (
+              <p style={{ ...small, color: '#b45309', fontWeight: 700 }}>
+                {found.scheduled === 1 ? 'Hay 1 publicación programada: no va' : `Hay ${found.scheduled} publicaciones programadas: no van`} a salir en &quot;{chosen.title}&quot; sin confirmarlo en la sección Canal.
+              </p>
+            )}
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               <button type="button" onClick={() => connect(chosen)} disabled={busy} style={main(busy)}>{busy ? 'Conectando…' : 'Sí, conectar'}</button>
               <button type="button" onClick={() => setChosen(null)} disabled={busy} style={btn}>Elegir otro</button>

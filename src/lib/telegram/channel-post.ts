@@ -46,3 +46,34 @@ export function postProblem(p: { text: string; hasPhoto: boolean; buttonText: st
   if (!buttonLink(p.buttonUrl)) return 'El link del botón no sirve: tiene que empezar con https:// y estar completo.';
   return null;
 }
+
+// ── Programar ────────────────────────────────────────────────────────────────
+export const STEP_MINUTES = 5;
+export const MAX_LATE_MS = 30 * 60_000;
+const AR_OFFSET_MS = 3 * 60 * 60_000; // Argentina: UTC-3 todo el año
+
+// Fecha y hora argentinas ("2026-12-24", "18:30") ↔ instante.
+export const arToISO = (date: string, time: string) => `${date}T${time}:00-03:00`;
+export function arParts(at: string | number): { date: string; time: string } {
+  const iso = new Date(new Date(at).getTime() - AR_OFFSET_MS).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+}
+export function arLabel(at: string): string {
+  const { date, time } = arParts(at);
+  return `${date.slice(8)}/${date.slice(5, 7)} a las ${time}`;
+}
+
+export function scheduleProblem(at: string, now = Date.now()): string | null {
+  // Con zona obligatoria: sin ella, la hora dependería de dónde corre el servidor.
+  const ms = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(at) ? Date.parse(at) : NaN;
+  if (Number.isNaN(ms)) return 'Elegí la fecha y la hora.';
+  if (ms % (STEP_MINUTES * 60_000) !== 0) return 'La hora va de a 5 minutos.';
+  if (ms <= now) return 'Esa hora ya pasó. Elegí una más adelante.';
+  if (ms > now + 366 * 24 * 60 * 60_000) return 'La fecha no puede ser a más de un año.';
+  return null;
+}
+
+// Se puede editar o cancelar solo si es SEGURO que no salió: programada, rechazada por
+// Telegram, o frenada antes de intentar (a revisar sin started_at).
+export const canReschedule = (p: { status: PostStatus; scheduled_at: string | null; started_at: string | null }) =>
+  !!p.scheduled_at && (p.status === 'programada' || p.status === 'fallida' || (p.status === 'a_revisar' && !p.started_at));

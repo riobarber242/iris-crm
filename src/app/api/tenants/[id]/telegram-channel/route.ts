@@ -5,6 +5,7 @@ import { encryptSecret, isSecretEncryptionConfigured } from '@/lib/secure-secret
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { callTelegram, TelegramApiError, type TelegramUser } from '@/lib/telegram/client';
 import { channelConfig, requireChannelAdmin, tenantChannels } from '@/lib/telegram/channel';
+import { countScheduled, warnChannelChanged } from '@/lib/telegram/channel-publish';
 
 // Canal de promos de un cliente (panel admin): el bot que publica y el canal conectado. El
 // token entra por el POST, se cifra y no vuelve a salir.
@@ -20,6 +21,7 @@ async function view(tenantId: string) {
     enabled: true,
     bot_username: config.bot_token_enc ? config.bot_username : null,
     channel: channel ? { chat_id: channel.chat_id, title: channel.title, username: channel.username } : null,
+    scheduled: await countScheduled(tenantId),
   };
 }
 
@@ -73,7 +75,7 @@ export async function POST(request: Request, { params }: Ctx) {
   }
 }
 
-// Quita el bot y desconecta el canal. El historial queda.
+// Quita el bot y desconecta el canal. El historial queda; lo programado no sale.
 export async function DELETE(_req: Request, { params }: Ctx) {
   const { id: tenantId } = await params;
   const access = await requireChannelAdmin(tenantId);
@@ -90,6 +92,7 @@ export async function DELETE(_req: Request, { params }: Ctx) {
       .update({ removed_at: now }).eq('tenant_id', tenantId).is('removed_at', null);
     if (channelErr) return fail(channelErr.message, 500);
     await logActivity({ session: access.session, tenantId, action: ACTIVITY.CHANNEL_CONFIGURED, details: { bot: null } });
+    await warnChannelChanged(tenantId, null);
     return NextResponse.json(await view(tenantId));
   } catch (err) {
     return fail((err as Error).message, 500);
