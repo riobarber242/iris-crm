@@ -4,6 +4,7 @@ import { SectionCard } from '@/components/ui/SectionCard';
 import CronRunner from '@/components/CronRunner';
 import AutoMsgToggle from '@/components/AutoMsgToggle';
 import TelegramAutoInviteCard from '@/components/TelegramAutoInviteCard';
+import TelegramOfflineCard from '@/components/TelegramOfflineCard';
 import QuickRepliesManager from '@/components/QuickRepliesManager';
 import WhatsAppNumbersManager from '@/components/WhatsAppNumbersManager';
 import WhatsAppTemplatesManager from '@/components/WhatsAppTemplatesManager';
@@ -59,6 +60,8 @@ export default async function ConfiguracionPage() {
       )}
 
       {showAccountConfig && <TelegramAutoInviteCard />}
+
+      {showAccountConfig && <TelegramOfflineCard />}
 
       {showOfflineHere && (
         <SectionCard

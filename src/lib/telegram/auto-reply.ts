@@ -1,24 +1,43 @@
 import { insertMessage } from '@/lib/messages';
-import { getOfflineMode, getOfflineMsg } from '@/lib/bot-config';
+import { getOfflineMode, getOfflineMsg, getTenantSetting } from '@/lib/bot-config';
 import { sendTelegramReply } from './send';
 
-// Lo que pasa cuando alguien manda por Telegram el código del link "Invitar a Telegram".
+// Lo que IRIS contesta solo por Telegram: la confirmación a quien se une con el código del
+// link "Invitar a Telegram", y el aviso de modo offline.
+
+export const OFFLINE_FLAG_KEY = 'telegram_offline';     // 'true' = el aviso sale también por Telegram
+export const OFFLINE_MSG_KEY  = 'telegram_offline_msg'; // vacío = el mismo de WhatsApp
+export const OFFLINE_MSG_MAX  = 300;
 
 const JOINED_TEXT = '¡Listo! 🙌 Ya podés escribirnos y mandar tus comprobantes por acá.';
 
 type Chat = { tenantId: string; contactId: string; accountId: string };
 
 // Quedó unido: se le confirma y, con el modo offline prendido, se le manda además el aviso
-// de siempre. La base canjea cada código una sola vez, así que esto corre una vez por unión.
+// (tenga o no prendido el de cada mensaje). La base canjea cada código una sola vez, así que esto corre una vez por unión.
 // Sale como 'assistant' para que la conversación siga pendiente para el equipo. Nunca tira:
 // si un mensaje no sale, queda en el chat como no entregado con el motivo, y no se sigue.
 export async function replyJoined(chat: Chat): Promise<void> {
   try {
     await send(chat, JOINED_TEXT);
-    if (await getOfflineMode(chat.tenantId)) await send(chat, await getOfflineMsg(chat.tenantId));
+    if (await getOfflineMode(chat.tenantId)) await send(chat, await offlineText(chat.tenantId));
   } catch (err) {
-    console.error('[joined-reply]', (err as Error).message);
+    console.error('[telegram] bienvenida:', (err as Error).message);
   }
+}
+
+// Modo offline: un aviso por cada mensaje, como en WhatsApp. Se prende aparte, por cliente.
+export async function replyOffline(chat: Chat): Promise<void> {
+  try {
+    if ((await getTenantSetting(chat.tenantId, OFFLINE_FLAG_KEY)) !== 'true' || !(await getOfflineMode(chat.tenantId))) return;
+    await send(chat, await offlineText(chat.tenantId));
+  } catch (err) {
+    console.error('[telegram] aviso offline:', (err as Error).message);
+  }
+}
+
+async function offlineText(tenantId: string): Promise<string> {
+  return (await getTenantSetting(tenantId, OFFLINE_MSG_KEY))?.trim() || getOfflineMsg(tenantId);
 }
 
 async function send({ tenantId, contactId, accountId }: Chat, text: string): Promise<void> {

@@ -5,7 +5,7 @@ import { notifyContactAgents } from '@/lib/push';
 import { isOptOutRequest, markClientOptOut } from '@/lib/campaigns/optouts';
 import { applyBusinessConnection, readTelegramSecret, type TelegramAccount } from './accounts';
 import { codeInText, redeemLinkCode } from './link-code';
-import { noteCodeRefused, replyJoined } from './joined-reply';
+import { noteCodeRefused, replyJoined, replyOffline } from './auto-reply';
 import { fetchTelegramMedia, inboundMedia, logInboundFailure } from './media';
 import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConnection } from './client';
 
@@ -15,8 +15,8 @@ import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConne
 // Contrato con la ruta: si tira, se responde 500 y Telegram reintenta. Por eso todo
 // error de base se propaga, y los repetidos los frena el índice único de messages.
 //
-// Acá no hay bot: IRIS guarda y avisa, y responden los operadores. La única respuesta
-// automática es la bienvenida a quien se une con su código (joined-reply.ts).
+// Acá no hay bot: IRIS guarda y avisa, y responden los operadores. Lo único automático es
+// la bienvenida a quien se une con su código y el aviso de offline (auto-reply.ts).
 
 // Cuentas propias de Telegram: avisos de servicio, @replies, códigos de verificación y
 // @BotFather (es un bot, pero su usuario no termina en "bot"; ahí viajan los tokens).
@@ -119,6 +119,7 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
 
   // Llegó por el link "Invitar a Telegram": se une con su WhatsApp y sigue como ese
   // contacto. También si es un reintento: la vez anterior pudo fallar justo acá.
+  let joined = false; // mandó un código y está unido: el aviso de offline ya le llegó con el "¡Listo!"
   if (!outgoing && contact.phone === null) {
     const code = await redeemLinkCode(account.tenant_id, contact.id, message.text);
     if (code?.status === 'joined') {
@@ -127,12 +128,14 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
     if (code?.status === 'refused') {
       // Mandó el código dos veces casi juntas y el otro mensaje ya lo unió: no hay nada que avisar.
       const current = await contactByChat(account.tenant_id, chatId);
-      if (current?.phone) contact = current;
+      if (current?.phone) { contact = current; joined = true; }
       else await noteCodeRefused({ tenantId: account.tenant_id, contactId: contact.id, accountId: account.id, key }, `No se pudo unir con su WhatsApp. ${code.reason}`);
     } else if (code) {
+      joined = true;
       contact = await contactById(account.tenant_id, code.contactId) ?? contact;
     }
   } else if (!outgoing && !repeated && codeInText(message.text)) {
+    joined = true;
     await noteCodeRefused({ tenantId: account.tenant_id, contactId: contact.id, accountId: account.id, key },
       'Mandó un código de invitación, pero ya estaba unido. No se cambió nada.');
   }
@@ -172,6 +175,10 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
       kind:  'conversation',
     }).catch((err) => console.warn('[telegram] push falló (ignorado):', err?.message ?? err)),
   );
+  // Los automáticos del otro lado no se contestan: podrían contestarse entre sí sin fin.
+  if (!joined && !contact.blocked && message.is_from_offline !== true) {
+    after(replyOffline({ tenantId: account.tenant_id, contactId: contact.id, accountId: account.id }));
+  }
   return 'entrante guardado';
 }
 
@@ -184,7 +191,7 @@ async function isOwnAccount(tenantId: string, chatId: number): Promise<boolean> 
   return !!data?.length;
 }
 
-const CONTACT_COLS = 'id, phone, name, casino_username, telegram_name, telegram_username, assigned_agent_id';
+const CONTACT_COLS = 'id, phone, name, casino_username, telegram_name, telegram_username, assigned_agent_id, blocked';
 
 async function contactById(tenantId: string, id: string): Promise<any> {
   const { data, error } = await supabaseAdmin
