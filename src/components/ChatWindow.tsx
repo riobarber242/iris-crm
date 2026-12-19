@@ -10,7 +10,7 @@ import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { fetchWithTimeout } from '@/lib/fetchWithTimeout';
-import { fileProblem, fileType, goesAsPhoto, WHATSAPP_ACCEPT } from '@/lib/chat-files';
+import { fileProblem, fileType, goesAsPhoto, WHATSAPP_ACCEPT, shrinkPhoto } from '@/lib/chat-files';
 import { useAuth } from '@/components/AuthProvider';
 import { Avatar } from '@/components/ProfileCard';
 import { searchEmojisEs } from '@/lib/emoji-es';
@@ -1065,7 +1065,14 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
   const channelRef = useRef<any>(null);
   const qrPanelRef = useRef<HTMLDivElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  // "Cámara" solo en celular y tablet: en la compu el navegador abriría el mismo
+  // selector de archivos que "Foto".
+  const [touch, setTouch] = useState(false);
+  useEffect(() => { setTouch(window.matchMedia('(pointer: coarse)').matches); }, []);
   const composerRef = useRef<ComposerHandle | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -1454,13 +1461,21 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
     });
   }
 
-  // "Adjuntar": una foto sale como foto y cualquier otro archivo, como documento.
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0] ?? null;
+  // Lo elegido en el menú "+". El selector ya filtra, pero algunos dejan ver todo igual.
+  function pickFile(e: React.ChangeEvent<HTMLInputElement>, kind: 'foto' | 'pdf' | 'otro') {
+    let file = e.target.files?.[0] ?? null;
     e.target.value = '';
     if (!file) return;
+    if (kind === 'foto' && !file.type.startsWith('image/')) { setSendError('Eso no es una foto. Para un PDF usá "Documento".'); return; }
+    if (kind === 'pdf') {
+      const named = /\.pdf$/i.test(file.name);
+      if (!named && file.type !== 'application/pdf') { setSendError('"Documento" es solo para PDF. Para lo demás usá "Otro archivo".'); return; }
+      if (!named) file = new File([file], `${file.name}.pdf`, { type: file.type }); // Android a veces lo da sin extensión
+    }
     takeFile(file, toTelegram);
   }
+
+  // Una foto sale como foto y cualquier otro archivo, como documento.
 
   // false = ese canal no acepta el archivo (y ya se mostró por qué).
   function takeFile(file: File, telegram: boolean): boolean {
@@ -1716,7 +1731,7 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
     const temp: Message = { role: 'human', content: tempContent, status: 'sending', agent_name: agent?.name, agent_role: agent?.role, agent_avatar: agent?.avatar_url, ...channelFields(via) };
     setMessages((m) => [...m, temp]);
     const form = new FormData();
-    form.append('file', imageFile);
+    form.append('file', await shrinkPhoto(imageFile));
     form.append('contactId', contactId);
     form.append('caption', caption);
     if (via) form.append('via', via);
@@ -2080,13 +2095,21 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
             ><span style={{ fontSize: '18px' }}>😊</span> Emoji</button>
-            <button
-              type="button"
-              onClick={() => { setShowActions(false); fileInputRef.current?.click(); }}
-              style={actionItem}
-              onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
-              onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-            ><span style={{ fontSize: '18px' }}>📎</span> Adjuntar</button>
+            {([
+              ['🖼️', 'Foto', photoInputRef],
+              ...(touch ? [['📷', 'Cámara', cameraInputRef] as const] : []),
+              ['📄', 'Documento', pdfInputRef],
+              ['📎', 'Otro archivo', fileInputRef],
+            ] as const).map(([icon, label, ref]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => { setShowActions(false); ref.current?.click(); }}
+                style={actionItem}
+                onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
+                onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
+              ><span style={{ fontSize: '18px' }}>{icon}</span> {label}</button>
+            ))}
             {canInvite && !mixed && (
               <button
                 type="button"
@@ -2147,8 +2170,13 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
           </div>
         )}
 
-        {/* Hidden file inputs */}
-        <input ref={fileInputRef} type="file" accept={toTelegram ? undefined : WHATSAPP_ACCEPT} style={{ display: 'none' }} onChange={handleFileChange} />
+        {/* Uno por opción. Chrome en Android abre el selector de fotos SOLO si todo lo pedido es
+            imagen; con un solo tipo distinto muestra "Seleccionar una acción" y el explorador
+            de archivos. Por eso "Foto" no puede llevar .pdf ni nada más. */}
+        <input ref={photoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => pickFile(e, 'foto')} />
+        <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={(e) => pickFile(e, 'foto')} />
+        <input ref={pdfInputRef} type="file" accept="application/pdf" style={{ display: 'none' }} onChange={(e) => pickFile(e, 'pdf')} />
+        <input ref={fileInputRef} type="file" accept={toTelegram ? undefined : WHATSAPP_ACCEPT} style={{ display: 'none' }} onChange={(e) => pickFile(e, 'otro')} />
         <input ref={audioInputRef} type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleAudioFileChange} />
 
         {/* Error de envío visible (A3) */}

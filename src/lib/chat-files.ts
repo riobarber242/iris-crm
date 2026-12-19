@@ -36,6 +36,28 @@ export function fileType(filename: string): { ext: string; mime: string } {
   return { ext: ext || 'bin', mime: WHATSAPP_MIME[ext] ?? 'application/octet-stream' };
 }
 
+// Las fotos de la cámara pueden pesar más de lo que Vercel deja pasar (4,5 MB): se achican
+// en el navegador antes de mandarlas. Si no se puede, va la original.
+export async function shrinkPhoto(file: File): Promise<File> {
+  if (file.size <= 4 * 1024 * 1024 || !/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+  try {
+    const image = await createImageBitmap(file);
+    const scale = Math.min(1, 2560 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(image.width * scale);
+    canvas.height = Math.round(image.height * scale);
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#fff'; // el JPG no tiene transparencia
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    image.close();
+    const blob = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.85));
+    return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+  } catch {
+    return file;
+  }
+}
+
 // null = se puede mandar; si no, el motivo para mostrar.
 export function fileProblem(filename: string, size: number, isTelegram: boolean): string | null {
   if (!size) return 'El archivo está vacío.';
