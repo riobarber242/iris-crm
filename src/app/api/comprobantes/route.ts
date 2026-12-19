@@ -212,14 +212,13 @@ export async function POST(request: Request) {
       .from('comprobantes').insert(insertPayload).select('*').single());
   }
 
-  // Degradación elegante: si faltan columnas nuevas (tipo/source_message_id)
-  // porque las migraciones no se corrieron, reintentamos sin ellas. Sin
-  // source_message_id NO hay anti-duplicado persistente, pero no rompemos.
-  if (error && /tipo|source_message_id|column|schema cache/i.test(error.message)) {
+  // Si a la base le falta una de estas columnas, se reintenta sin ESA. source_message_id
+  // (la protección contra duplicados) se suelta solo si la que falta es ella.
+  for (const col of ['tipo', 'source_message_id']) {
+    if (!error || !['PGRST204', '42703'].includes(error.code) || !error.message.includes(col)) continue;
+    delete insertPayload[col];
     ({ data, error } = await supabaseAdmin
-      .from('comprobantes')
-      .insert({ contact_id: msg.contact_id, image_url: imageUrl, monto: 0, estado: 'pendiente', tenant_id: session.tenant_id })
-      .select('*').single());
+      .from('comprobantes').insert(insertPayload).select('*').single());
   }
   if (error) return new NextResponse(error.message, { status: 500 });
 
