@@ -5,7 +5,7 @@ import { notifyContactAgents } from '@/lib/push';
 import { isOptOutRequest, markClientOptOut } from '@/lib/campaigns/optouts';
 import { applyBusinessConnection, readTelegramSecret, type TelegramAccount } from './accounts';
 import { codeInText, redeemLinkCode } from './link-code';
-import { noteCodeRefused, replyJoined, replyOffline } from './auto-reply';
+import { lastOfflineNotice, noteCodeRefused, replyJoined, replyOffline } from './auto-reply';
 import { fetchTelegramMedia, inboundMedia, logInboundFailure } from './media';
 import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConnection } from './client';
 
@@ -121,9 +121,10 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
   // contacto. También si es un reintento: la vez anterior pudo fallar justo acá.
   let joined = false; // mandó un código y está unido: el aviso de offline ya le llegó con el "¡Listo!"
   if (!outgoing && contact.phone === null) {
+    const lastNotice = codeInText(message.text) ? await lastOfflineNotice(account.tenant_id, contact.id) : null;
     const code = await redeemLinkCode(account.tenant_id, contact.id, message.text);
     if (code?.status === 'joined') {
-      after(replyJoined({ tenantId: account.tenant_id, contactId: code.contactId, accountId: account.id }));
+      after(replyJoined({ tenantId: account.tenant_id, contactId: code.contactId, accountId: account.id }, lastNotice));
     }
     if (code?.status === 'refused') {
       // Mandó el código dos veces casi juntas y el otro mensaje ya lo unió: no hay nada que avisar.

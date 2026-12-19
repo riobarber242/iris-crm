@@ -44,7 +44,7 @@ export default function TelegramOfflineCard() {
       <div style={{ background: '#fff', borderRadius: '16px', padding: '20px 24px', boxShadow: '0 2px 10px rgba(0,0,0,0.07)', display: 'flex', flexDirection: 'column', gap: '14px' }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '14px' }}>
           <p style={{ margin: 0, flex: '1 1 200px', fontSize: '13px', color: '#666', lineHeight: 1.5 }}>
-            Sale con cada mensaje, igual que en WhatsApp. Aunque esté desactivado, quien se une con su código recibe el aviso una vez, después del “¡Listo!”.
+            Sale como máximo una vez cada 30 minutos por persona. Aunque esté desactivado, quien se une con su código lo recibe después del “¡Listo!”.
           </p>
           <button
             role="switch" aria-checked={cfg.enabled} aria-label="Aviso offline por Telegram" disabled={busy}
