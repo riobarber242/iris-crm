@@ -16,7 +16,18 @@ const WHATSAPP_MIME: Record<string, string> = {
   txt:  'text/plain',
   csv:  'text/plain', // como text/csv WhatsApp lo rechaza
 };
-export const WHATSAPP_ACCEPT = `${Object.keys(WHATSAPP_MIME).map((e) => `.${e}`).join(',')},image/*`;
+
+// Lo que ofrece "Documento" en el menú "+", en los dos canales.
+const DOCUMENT_EXTS = ['pdf', 'doc', 'docx', 'xls', 'xlsx'];
+export const DOCUMENT_ACCEPT = DOCUMENT_EXTS.flatMap((e) => [`.${e}`, WHATSAPP_MIME[e]]).join(',');
+
+// El nombre con el que sale, o null si no es PDF, Word ni Excel. Android a veces da el
+// archivo sin extensión: se la pone según su tipo.
+export function documentName(filename: string, mime: string): string | null {
+  if (DOCUMENT_EXTS.includes(extOf(filename))) return filename;
+  const ext = DOCUMENT_EXTS.find((e) => WHATSAPP_MIME[e] === mime);
+  return ext ? `${filename}.${ext}` : null;
+}
 
 // ¿Sale como foto o como documento? WhatsApp no acepta imágenes como documento: van
 // todas como foto. En Telegram las que no muestra como foto (gif, heic, svg…) van como

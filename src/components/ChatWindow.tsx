@@ -10,7 +10,7 @@ import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { fetchWithTimeout } from '@/lib/fetchWithTimeout';
-import { fileProblem, fileType, goesAsPhoto, WHATSAPP_ACCEPT, shrinkPhoto } from '@/lib/chat-files';
+import { fileProblem, fileType, goesAsPhoto, DOCUMENT_ACCEPT, documentName, shrinkPhoto } from '@/lib/chat-files';
 import { useAuth } from '@/components/AuthProvider';
 import { Avatar } from '@/components/ProfileCard';
 import { searchEmojisEs } from '@/lib/emoji-es';
@@ -200,9 +200,10 @@ const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
 // Fila del menú "+" (acciones colapsadas).
 const actionItem: React.CSSProperties = {
   display: 'flex', alignItems: 'center', gap: '10px', width: '100%',
-  background: 'none', border: 'none', borderRadius: '10px', padding: '10px 12px',
+  background: 'none', border: 'none', borderRadius: '10px', padding: '0 12px', height: '40px',
   textAlign: 'left', cursor: 'pointer', fontSize: '14px', color: '#333',
 };
+const actionIcon: React.CSSProperties = { display: 'inline-flex', width: '24px', justifyContent: 'center', flexShrink: 0, fontSize: '18px', lineHeight: 1 };
 
 // Clasifica el contenido de un mensaje para renderizarlo. Cubre los mensajes
 // viejos de imagen guardados como texto "image"/"document" o como URL pelada.
@@ -1066,13 +1067,7 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
   const qrPanelRef = useRef<HTMLDivElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const pdfInputRef = useRef<HTMLInputElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  // "Cámara" solo en celular y tablet: en la compu el navegador abriría el mismo
-  // selector de archivos que "Foto".
-  const [touch, setTouch] = useState(false);
-  useEffect(() => { setTouch(window.matchMedia('(pointer: coarse)').matches); }, []);
+  const docInputRef = useRef<HTMLInputElement | null>(null);
   const composerRef = useRef<ComposerHandle | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
@@ -1462,17 +1457,21 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
   }
 
   // Lo elegido en el menú "+". El selector ya filtra, pero algunos dejan ver todo igual.
-  function pickFile(e: React.ChangeEvent<HTMLInputElement>, kind: 'foto' | 'pdf' | 'otro') {
-    let file = e.target.files?.[0] ?? null;
+  function pickPhoto(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (kind === 'foto' && !file.type.startsWith('image/')) { setSendError('Eso no es una foto. Para un PDF usá "Documento".'); return; }
-    if (kind === 'pdf') {
-      const named = /\.pdf$/i.test(file.name);
-      if (!named && file.type !== 'application/pdf') { setSendError('"Documento" es solo para PDF. Para lo demás usá "Otro archivo".'); return; }
-      if (!named) file = new File([file], `${file.name}.pdf`, { type: file.type }); // Android a veces lo da sin extensión
-    }
+    if (!file.type.startsWith('image/')) { setSendError('Eso no es una foto. Para un archivo usá "Documento".'); return; }
     takeFile(file, toTelegram);
+  }
+
+  function pickDocument(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const name = documentName(file.name, file.type);
+    if (!name) { setSendError('"Documento" es para PDF, Word y Excel.'); return; }
+    takeFile(name === file.name ? file : new File([file], name, { type: file.type }), toTelegram);
   }
 
   // Una foto sale como foto y cualquier otro archivo, como documento.
@@ -2080,26 +2079,24 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
 
         {/* Menú "+" — acciones colapsadas (rápidas / emoji / adjuntar) */}
         {showActions && (
-          <div style={{ position: 'absolute', bottom: 'calc(100% + 8px)', left: 0, background: '#fff', borderRadius: '14px', boxShadow: '0 4px 24px rgba(0,0,0,0.16)', padding: '6px', zIndex: 50, display: 'flex', flexDirection: 'column', gap: '2px', minWidth: '200px' }}>
+          <div style={{ position: 'absolute', bottom: 'calc(100% + 8px)', left: 0, background: '#fff', borderRadius: '14px', boxShadow: '0 4px 24px rgba(0,0,0,0.16)', padding: '4px', zIndex: 50, display: 'flex', flexDirection: 'column', minWidth: '200px' }}>
             <button
               type="button"
               onClick={() => { setShowActions(false); setShowEmoji(false); setShowQR(true); }}
               style={actionItem}
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-            ><span style={{ fontSize: '18px' }}>⚡</span> Respuestas rápidas</button>
+            ><span style={actionIcon}>⚡</span> Respuestas rápidas</button>
             <button
               type="button"
               onClick={() => { setShowActions(false); setShowQR(false); setShowEmoji(true); }}
               style={actionItem}
               onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
               onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-            ><span style={{ fontSize: '18px' }}>😊</span> Emoji</button>
+            ><span style={actionIcon}>😊</span> Emoji</button>
             {([
               ['🖼️', 'Foto', photoInputRef],
-              ...(touch ? [['📷', 'Cámara', cameraInputRef] as const] : []),
-              ['📄', 'Documento', pdfInputRef],
-              ['📎', 'Otro archivo', fileInputRef],
+              ['📄', 'Documento', docInputRef],
             ] as const).map(([icon, label, ref]) => (
               <button
                 key={label}
@@ -2108,7 +2105,7 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
                 style={actionItem}
                 onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
                 onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-              ><span style={{ fontSize: '18px' }}>{icon}</span> {label}</button>
+              ><span style={actionIcon}>{icon}</span> {label}</button>
             ))}
             {canInvite && !mixed && (
               <button
@@ -2121,7 +2118,7 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
                 style={actionItem}
                 onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
                 onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-              ><span style={{ display: 'inline-flex', width: '24px', justifyContent: 'center' }}><TelegramIcon size={18} /></span> Invitar a Telegram</button>
+              ><span style={actionIcon}><TelegramIcon size={18} /></span> Invitar a Telegram</button>
             )}
             {/* Crear usuario casino: mismo gate que el botón de ContactHeader
                 (casino activo + el contacto aún no tiene usuario). */}
@@ -2132,7 +2129,7 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
                 style={actionItem}
                 onMouseEnter={(e) => (e.currentTarget.style.background = '#F5F5F5')}
                 onMouseLeave={(e) => (e.currentTarget.style.background = 'none')}
-              ><span style={{ fontSize: '18px' }}>🎰</span> Crear usuario casino</button>
+              ><span style={actionIcon}>🎰</span> Crear usuario casino</button>
             )}
           </div>
         )}
@@ -2170,13 +2167,10 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
           </div>
         )}
 
-        {/* Uno por opción. Chrome en Android abre el selector de fotos SOLO si todo lo pedido es
-            imagen; con un solo tipo distinto muestra "Seleccionar una acción" y el explorador
-            de archivos. Por eso "Foto" no puede llevar .pdf ni nada más. */}
-        <input ref={photoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => pickFile(e, 'foto')} />
-        <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" style={{ display: 'none' }} onChange={(e) => pickFile(e, 'foto')} />
-        <input ref={pdfInputRef} type="file" accept="application/pdf" style={{ display: 'none' }} onChange={(e) => pickFile(e, 'pdf')} />
-        <input ref={fileInputRef} type="file" accept={toTelegram ? undefined : WHATSAPP_ACCEPT} style={{ display: 'none' }} onChange={(e) => pickFile(e, 'otro')} />
+        {/* Uno por opción: con imágenes y documentos juntos, Android mezcla cámara, galería y
+            archivos en el mismo selector. Foto va sin capture para poder elegir cámara o galería. */}
+        <input ref={photoInputRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={pickPhoto} />
+        <input ref={docInputRef} type="file" accept={DOCUMENT_ACCEPT} style={{ display: 'none' }} onChange={pickDocument} />
         <input ref={audioInputRef} type="file" accept="audio/*" style={{ display: 'none' }} onChange={handleAudioFileChange} />
 
         {/* Error de envío visible (A3) */}
