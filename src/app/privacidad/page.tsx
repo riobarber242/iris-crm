@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { safePad } from '@/lib/safe-area';
 
 // Página PÚBLICA (sin login) — se usa como URL de política de privacidad en las
 // apps de Meta de los clientes. El acceso público lo habilita el middleware:
@@ -15,7 +16,7 @@ const CONTACT_EMAIL = 'iris.online2026@gmail.com';
 const page: React.CSSProperties = {
   minHeight: '100vh', background: '#fafafa', color: '#1a1a1a',
   fontFamily: '"DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-  padding: '32px 20px 64px', lineHeight: 1.65,
+  padding: safePad(32, 20, 64), lineHeight: 1.65,
 };
 const wrap: React.CSSProperties = { maxWidth: '720px', margin: '0 auto' };
 const h1: React.CSSProperties = { fontSize: '28px', fontWeight: 800, margin: '0 0 4px', letterSpacing: '-0.02em' };

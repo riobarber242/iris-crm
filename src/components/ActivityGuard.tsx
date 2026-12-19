@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useCallback, type ReactNode } from 'react';
 import { useAuth } from './AuthProvider';
+import { safePad } from '@/lib/safe-area';
 
 // Sistema de actividad para operadores: tras N min de inactividad aparece un
 // popup con countdown de 60 s. Si no responde, cierra la sesión y redirige a
@@ -119,7 +120,7 @@ export default function ActivityGuard({ children }: { children: ReactNode }) {
             alignItems: 'center',
             justifyContent: 'center',
             zIndex: 9999,
-            padding: '24px',
+            padding: safePad(24),
             fontFamily: "'DM Sans', system-ui, sans-serif",
           }}
         >

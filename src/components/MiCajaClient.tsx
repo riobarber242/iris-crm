@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { useAuth } from '@/components/AuthProvider';
+import { safePad } from '@/lib/safe-area';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Panel de caja del operador (Etapa 4b) — SOLO LECTURA.
@@ -147,9 +148,9 @@ function ComprobanteModal({ id, onClose }: { id: string; onClose: () => void }) 
   return (
     <div
       onClick={onClose}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20) }}
     >
-      <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: '16px', maxWidth: '440px', width: '100%', maxHeight: '90vh', overflowY: 'auto', padding: '20px' }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: '16px', maxWidth: '440px', width: '100%', maxHeight: 'min(90vh, 100%)', overflowY: 'auto', padding: '20px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
           <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800 }}>Comprobante</h3>
           <button onClick={onClose} style={{ background: '#f0f0f0', border: 'none', borderRadius: '8px', width: '32px', height: '32px', cursor: 'pointer', fontSize: '16px', fontWeight: 700 }}>×</button>
@@ -326,7 +327,7 @@ function CierresDetalle() {
 
 const modalOverlay: React.CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000,
-  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20),
 };
 const modalCard: React.CSSProperties = {
   background: '#fff', borderRadius: '16px', maxWidth: '380px', width: '100%', padding: '22px',

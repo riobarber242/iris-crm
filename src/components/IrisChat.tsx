@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { safeInsets } from '@/lib/safe-area';
 
 // ── Chat flotante de Iris AI ──────────────────────────────────────────────
 // Burbuja flotante (draggable con mouse y touch; tap para abrir) que abre un
@@ -114,14 +115,16 @@ export default function IrisChat() {
   // Mueve el ancla abajo-derecha (pos). onTap se dispara si el movimiento total
   // fue menor a DRAG_THRESHOLD (para distinguir tap de drag en la burbuja).
   const startDrag = useCallback((sx: number, sy: number, opts: { elW: number; elH: number; onTap?: () => void; threshold?: number }) => {
-    const startRight = pos.right, startBottom = pos.bottom;
+    const inset = safeInsets();
+    const lowest = inset.bottom + Math.min(inset.bottom, 8); // igual que `bottom` en el render
+    const startRight = pos.right, startBottom = Math.max(pos.bottom, lowest);
     let moved = 0;
     const apply = (cx: number, cy: number) => {
       const dx = cx - sx, dy = cy - sy;
       moved = Math.max(moved, Math.hypot(dx, dy));
       setPos({
         right:  clamp(startRight - dx, 0, Math.max(0, window.innerWidth - opts.elW)),
-        bottom: clamp(startBottom - dy, 0, Math.max(0, window.innerHeight - opts.elH)),
+        bottom: clamp(startBottom - dy, lowest, Math.max(lowest, window.innerHeight - opts.elH - inset.top)),
       });
     };
     const mm = (ev: MouseEvent) => apply(ev.clientX, ev.clientY);
@@ -286,7 +289,7 @@ export default function IrisChat() {
   // En mobile, además se centra horizontalmente y se pega a top: 8px.
   function safeOpenPos() {
     const vw = window.innerWidth, vh = window.innerHeight;
-    const w = size.width, h = size.height;
+    const w = size.width, h = size.height + safeInsets().top; // el lugar de la barra de estado
     if (vw < MOBILE_BP) {
       return {
         right:  clamp(Math.round((vw - w) / 2), 0, Math.max(0, vw - w)),
@@ -321,15 +324,19 @@ export default function IrisChat() {
     setPos(defaultPos());
   }
 
+  // Nunca debajo de la barra de navegación, aunque la posición guardada lo diga.
+  const bottom = `max(${pos.bottom}px, calc(var(--sab) + min(var(--sab), 8px)))`;
+
   // ── Estilos del panel: flotante o pantalla completa ──
   const panelStyle: React.CSSProperties = maximized
     ? {
         position: 'fixed', top: 0, left: 0, zIndex: MAX_Z,
-        width: '100vw', height: '100dvh', borderRadius: 0,
+        width: '100vw', height: '100dvh', borderRadius: 0, boxSizing: 'border-box',
+        borderTop: `var(--sat) solid ${DARK}`, padding: '0 var(--sar) var(--sab) var(--sal)',
       }
     : {
-        position: 'fixed', right: `${pos.right}px`, bottom: `${pos.bottom}px`, zIndex: 1200,
-        width: `${size.width}px`, height: `${size.height}px`,
+        position: 'fixed', right: `max(${pos.right}px, var(--sar))`, bottom, zIndex: 1200,
+        width: `${size.width}px`, height: `${size.height}px`, maxHeight: 'calc(100dvh - var(--sat) - var(--sab))',
         borderRadius: '18px', boxShadow: '0 14px 48px rgba(0,0,0,0.35)',
       };
 
@@ -355,7 +362,7 @@ export default function IrisChat() {
           onTouchStart={(e) => { const t = e.touches[0]; if (!t) return; startDrag(t.clientX, t.clientY, { elW: 60, elH: 60, onTap: openChat, threshold: TOUCH_DRAG_THRESHOLD }); }}
           aria-label="Abrir Iris AI (arrastrá para mover)"
           style={{
-            position: 'fixed', right: `${pos.right}px`, bottom: `${pos.bottom}px`, zIndex: 1200,
+            position: 'fixed', right: `max(${pos.right}px, var(--sar))`, bottom, zIndex: 1200,
             width: '60px', height: '60px', borderRadius: '50%',
             background: DARK, border: `2px solid ${ORANGE}`, cursor: 'grab', touchAction: 'none',
             display: 'flex', alignItems: 'center', justifyContent: 'center',

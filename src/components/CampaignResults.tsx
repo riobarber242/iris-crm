@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { motivoDeFallo } from '@/lib/meta-error';
 import { CampaignLine, type SenderLine } from '@/components/ui/CampaignLine';
+import { safePad } from '@/lib/safe-area';
 
 // Fila de chips de resultados de una campaña + el panel que se abre al tocar un
 // chip de botón o de fallidos (lista de contactos del grupo y limpieza). Se usa en
@@ -538,7 +539,7 @@ function ConfirmModal({ campaign, pending, onCancel, onDone, onConflict }: {
 
   return (
     <div role="presentation" onClick={() => { if (!busy) onCancel(); }}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(17,17,17,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '16px', zIndex: 1000 }}>
+      style={{ position: 'fixed', inset: 0, background: 'rgba(17,17,17,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(16), zIndex: 1000 }}>
       <div role="dialog" aria-modal="true" aria-labelledby="cleanup-title" onClick={(e) => e.stopPropagation()}
         style={{ background: '#fff', borderRadius: '16px', maxWidth: '440px', width: '100%', padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px', boxShadow: '0 20px 50px rgba(0,0,0,0.3)' }}>
         <p id="cleanup-title" style={{ margin: 0, fontSize: '18px', fontWeight: 900 }}>

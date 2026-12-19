@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from './AuthProvider';
 import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
+import { safePad } from '@/lib/safe-area';
 
 // ── Perfil de usuario en el sidebar ──────────────────────────────────────────
 // Card al pie del sidebar (todos los roles) con avatar + nombre + rol.
@@ -154,7 +155,7 @@ function ProfileModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =
       onClick={onClose}
       style={{
         position: 'fixed', inset: 0, zIndex: 3000, background: 'rgba(0,0,0,0.55)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20),
       }}
     >
       <div

@@ -14,6 +14,13 @@
   --status-inactivo:  #555555;  /* inactivo */
   --status-bloqueado: #FF4444;  /* bloqueado */
   --status-proceso:   #FFB800;  /* en_proceso */
+
+  /* Lo que tapan las barras del celular y el notch; 0 si no hay. Todo lo que toca un
+     borde de la pantalla tiene que sumarlas. Ver lib/safe-area.ts y SafeAreaFallback. */
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
 }
 
 * {
@@ -29,6 +36,7 @@ html, body {
 body {
   color: #1a1a1a;
   background: #F5F5F5;
+  padding: 0 var(--sar) 0 var(--sal); /* celular acostado */
 }
 
 a {
@@ -178,7 +186,7 @@ button, input, textarea, select {
 
   .app-sidebar {
     position: fixed !important;
-    transform: translateX(-100%);
+    transform: translateX(calc(-100% - var(--sal)));
     transition: transform 0.25s ease;
     box-shadow: 4px 0 24px rgba(0, 0, 0, 0.25) !important;
   }
@@ -188,7 +196,7 @@ button, input, textarea, select {
     display: block;
     position: fixed;
     inset: 0;
-    top: 80px;            /* debajo del header, para que el menú siga clickeable */
+    top: calc(80px + var(--sat)); /* debajo del header, para que el menú siga clickeable */
     z-index: 90;
     background: rgba(0, 0, 0, 0.45);
   }
@@ -206,8 +214,8 @@ button, input, textarea, select {
   flex-direction: column;
   gap: 12px;
   min-height: 0;
-  height: calc(100vh - 128px);   /* fallback para navegadores sin dvh */
-  height: calc(100dvh - 128px);
+  height: calc(100vh - 128px - var(--sat) - var(--sab));   /* fallback para navegadores sin dvh */
+  height: calc(100dvh - 128px - var(--sat) - var(--sab));
 }
 
 /* ── Top Clientes: ranking responsive ──────────────────────────────────────
@@ -281,11 +289,11 @@ button, input, textarea, select {
 
 /* Celular. */
 @media (max-width: 768px) {
-  .app-header { padding: 0 16px !important; min-width: 0 !important; overflow: hidden !important; }
-  .app-main   { padding: 14px !important; }
+  .app-header { padding: var(--sat) 16px 0 !important; min-width: 0 !important; overflow: hidden !important; }
+  .app-main   { padding: 14px 14px calc(14px + var(--sab)) !important; }
 
   /* En mobile el .app-main usa padding 14px (28 arriba+abajo). */
-  .chat-page-fill { height: calc(100dvh - 108px); }
+  .chat-page-fill { height: calc(100dvh - 108px - var(--sat) - var(--sab)); }
 
   .logo-desktop { display: none; }
   .logo-mobile  { display: flex; }
@@ -554,7 +562,7 @@ button, input, textarea, select {
 /* Toast flotante de "nota nueva". */
 .iris-toast {
   position: fixed;
-  bottom: 80px;
+  bottom: calc(80px + var(--sab));
   left: 50%;
   transform: translateX(-50%);
   z-index: 100;

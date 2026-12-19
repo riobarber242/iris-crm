@@ -7,6 +7,7 @@ import EditContactModal, { type EditableContact } from '@/components/EditContact
 import { InfoCategorias } from '@/components/ui/InfoCategorias';
 import { useAuth } from '@/components/AuthProvider';
 import { TelegramIcon } from '@/components/ui/TelegramIcon';
+import { safePad } from '@/lib/safe-area';
 
 type ContactRow = {
   id:                 string;
@@ -1015,7 +1016,7 @@ export default function ContactsClient() {
       {/* Barra flotante de selección múltiple (solo en modo selección) */}
       {selectionMode && contacts.length > 0 && (
         <div className="contacts-select-bar" style={{
-          position: 'fixed', bottom: '16px', left: '50%', transform: 'translateX(-50%)', zIndex: 200,
+          position: 'fixed', bottom: 'calc(16px + var(--sab))', left: '50%', transform: 'translateX(-50%)', zIndex: 200,
           background: '#1a1a1a', color: '#fff', borderRadius: '14px', boxShadow: '0 8px 30px rgba(0,0,0,0.3)',
           padding: '10px 16px', display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap',
           maxWidth: 'calc(100vw - 24px)',
@@ -1089,7 +1090,7 @@ export default function ContactsClient() {
       {bulkConfirm && matchCount != null && (
         <div
           onClick={() => !bulkProgress && setBulkConfirm(false)}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20) }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -1180,7 +1181,7 @@ export default function ContactsClient() {
       {showImportPanel && (
         <div
           onClick={() => !importing && setShowImportPanel(false)}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20) }}
         >
           <div
             onClick={(e) => e.stopPropagation()}

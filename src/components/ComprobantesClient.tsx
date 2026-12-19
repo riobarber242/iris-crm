@@ -8,6 +8,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { formatRelativeTime } from '@/lib/formatRelativeTime';
 import { thumbUrl } from '@/lib/thumb';
 import PdfPreview from '@/components/PdfPreview';
+import { safePad } from '@/lib/safe-area';
 
 // Detecta si el comprobante es un PDF (preview con pdf.js en vez de <img>).
 const isPdfUrl = (u: string | null | undefined) => !!u && /\.pdf(\?|$)/i.test(u);
@@ -692,7 +693,7 @@ export default function ComprobantesClient(
       onClick={closeManual}
       style={{
         position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.55)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20),
       }}
     >
       <div
@@ -882,7 +883,7 @@ export default function ComprobantesClient(
             position: 'fixed', inset: 0, zIndex: 1000,
             background: 'rgba(0,0,0,0.88)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            cursor: 'zoom-out',
+            cursor: 'zoom-out', padding: safePad(0),
           }}
         >
           <img
@@ -890,7 +891,7 @@ export default function ComprobantesClient(
             alt="Comprobante"
             onClick={(e) => e.stopPropagation()}
             style={{
-              maxWidth: '92vw', maxHeight: '90vh',
+              maxWidth: '92vw', maxHeight: 'min(90vh, 100%)',
               borderRadius: '12px',
               boxShadow: '0 8px 40px rgba(0,0,0,0.6)',
               cursor: 'default',
@@ -899,7 +900,7 @@ export default function ComprobantesClient(
           <button
             onClick={() => setLightbox(null)}
             style={{
-              position: 'absolute', top: '20px', right: '24px',
+              position: 'absolute', top: 'calc(20px + var(--sat))', right: 'calc(24px + var(--sar))',
               background: 'rgba(255,255,255,0.12)', border: 'none',
               color: '#fff', fontSize: '22px', fontWeight: 700,
               borderRadius: '50%', width: '40px', height: '40px',

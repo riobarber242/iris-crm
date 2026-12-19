@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
+import { safePad } from '@/lib/safe-area';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
@@ -52,7 +53,7 @@ export default function LoginPage() {
   return (
     <div style={{
       minHeight: '100vh', background: '#F5F5F5',
-      display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '24px',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(24),
     }}>
       <form
         onSubmit={submit}

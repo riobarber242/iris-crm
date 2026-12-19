@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import AdminTenantTelegram from './AdminTenantTelegram';
 import AdminTenantChannel from './AdminTenantChannel';
+import { safePad } from '@/lib/safe-area';
 
 // Modal admin de gestión de números de WhatsApp de UN cliente (tenant), abierto
 // desde las tarjetas de /admin/tenants. Habla con /api/tenants/[id]/whatsapp-numbers
@@ -37,7 +38,7 @@ export function numbersHealth(nums: AdminWaNumber[]): 'g' | 'y' | 'n' {
 
 const overlay: React.CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(10,11,6,0.5)', zIndex: 990,
-  display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '40px 16px', overflowY: 'auto',
+  display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: safePad(40, 16), overflowY: 'auto',
 };
 const panel: React.CSSProperties = {
   background: '#fff', borderRadius: '20px', padding: '22px', width: '100%', maxWidth: '620px',

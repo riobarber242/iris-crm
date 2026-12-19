@@ -16,6 +16,7 @@ import {
 import { METRIC_CATALOG, PERIODS, getMetric } from '@/lib/dashboard-metrics';
 import { useAuth } from '@/components/AuthProvider';
 import { isMetricAllowedFor, hiddenWidgetsFor } from '@/lib/plan';
+import { safePad } from '@/lib/safe-area';
 
 const GROUP_LABEL: Record<string, string> = {
   hero:   'Destacado',
@@ -122,14 +123,14 @@ export default function DashboardCustomizer({
       style={{
         position: 'fixed', inset: 0, zIndex: 1000,
         background: 'rgba(0,0,0,0.55)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20),
       }}
     >
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
           background: '#fff', borderRadius: '20px', width: '100%', maxWidth: '460px',
-          maxHeight: '86vh', display: 'flex', flexDirection: 'column',
+          maxHeight: 'min(86vh, 100%)', display: 'flex', flexDirection: 'column',
           boxShadow: '0 12px 48px rgba(0,0,0,0.3)', overflow: 'hidden',
         }}
       >

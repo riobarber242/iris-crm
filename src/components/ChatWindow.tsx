@@ -21,6 +21,7 @@ import InviteTelegramModal from '@/components/InviteTelegramModal';
 import { TelegramIcon } from '@/components/ui/TelegramIcon';
 import { ChannelBadge } from '@/components/ui/ChannelBadge';
 import type { ChannelOption, Line } from '@/lib/channels';
+import { safePad } from '@/lib/safe-area';
 
 // Detecta el error de "ventana de 24h" de Meta (texto o código 131047) para
 // ofrecer el envío por plantilla.
@@ -2254,20 +2255,20 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
             position: 'fixed', inset: 0, zIndex: 1000,
             background: 'rgba(0,0,0,0.85)',
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            padding: '20px', cursor: 'zoom-out',
+            padding: safePad(20), cursor: 'zoom-out',
           }}
         >
           <img
             src={lightboxUrl}
             alt="imagen completa"
             onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: '95vw', maxHeight: '90vh', objectFit: 'contain', borderRadius: '8px' }}
+            style={{ maxWidth: '95vw', maxHeight: 'min(90vh, 100%)', objectFit: 'contain', borderRadius: '8px' }}
           />
           <button
             onClick={() => setLightboxUrl(null)}
             aria-label="Cerrar"
             style={{
-              position: 'fixed', top: '16px', right: '20px',
+              position: 'fixed', top: 'calc(16px + var(--sat))', right: 'calc(20px + var(--sar))',
               background: 'rgba(255,255,255,0.15)', color: '#fff', border: 'none',
               borderRadius: '50%', width: '40px', height: '40px', fontSize: '22px',
               cursor: 'pointer', lineHeight: 1,
@@ -2280,13 +2281,13 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
       {showTemplates && (
         <div
           onClick={() => !templateSending && setShowTemplates(false)}
-          style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
+          style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(0,0,0,0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20) }}
         >
           <div
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-modal="true"
-            style={{ background: '#fff', borderRadius: '18px', padding: '20px', width: '100%', maxWidth: '440px', maxHeight: '80vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.35)' }}
+            style={{ background: '#fff', borderRadius: '18px', padding: '20px', width: '100%', maxWidth: '440px', maxHeight: 'min(80vh, 100%)', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.35)' }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
               <h3 style={{ fontSize: '17px', fontWeight: 800, color: '#000', margin: 0 }}>Enviar por plantilla</h3>

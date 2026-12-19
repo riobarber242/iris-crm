@@ -12,6 +12,7 @@ import { Avatar } from '@/components/ProfileCard';
 import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
 import { searchEmojisEs } from '@/lib/emoji-es';
 import { setActiveInternalRoom } from '@/lib/internal-active-room';
+import { safePad } from '@/lib/safe-area';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Chat interno del equipo (Etapa 1). Sala grupal por tenant (agente + sus
@@ -1044,9 +1045,9 @@ export default function InternalChatClient() {
 
       {/* Lightbox */}
       {lightboxUrl && (
-        <div onClick={() => setLightboxUrl(null)} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px', cursor: 'zoom-out' }}>
-          <img src={lightboxUrl} alt="imagen completa" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '95vw', maxHeight: '90vh', objectFit: 'contain', borderRadius: '8px' }} />
-          <button onClick={() => setLightboxUrl(null)} aria-label="Cerrar" style={{ position: 'fixed', top: '16px', right: '20px', background: 'rgba(255,255,255,0.15)', color: '#fff', border: 'none', borderRadius: '50%', width: '40px', height: '40px', fontSize: '22px', cursor: 'pointer', lineHeight: 1 }}>×</button>
+        <div onClick={() => setLightboxUrl(null)} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,0.85)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20), cursor: 'zoom-out' }}>
+          <img src={lightboxUrl} alt="imagen completa" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '95vw', maxHeight: 'min(90vh, 100%)', objectFit: 'contain', borderRadius: '8px' }} />
+          <button onClick={() => setLightboxUrl(null)} aria-label="Cerrar" style={{ position: 'fixed', top: 'calc(16px + var(--sat))', right: 'calc(20px + var(--sar))', background: 'rgba(255,255,255,0.15)', color: '#fff', border: 'none', borderRadius: '50%', width: '40px', height: '40px', fontSize: '22px', cursor: 'pointer', lineHeight: 1 }}>×</button>
         </div>
       )}
 

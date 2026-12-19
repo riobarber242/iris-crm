@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { safePad } from '@/lib/safe-area';
 
 // Sugiere un username de casino a partir del nombre del contacto:
 // <primeras 5 letras del nombre, sin espacios ni acentos, lowercase> + "1js".
@@ -77,7 +78,7 @@ export default function CasinoCreateUserModal({
       onClick={() => { if (!creating) onClose(); }}
       style={{
         position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)',
-        display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '20px',
+        display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: safePad(20),
       }}
     >
       <div

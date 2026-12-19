@@ -3,6 +3,7 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import { AuthProvider } from '@/components/AuthProvider';
 import PWARegister from '@/components/PWARegister';
+import SafeAreaFallback from '@/components/SafeAreaFallback';
 
 export const metadata: Metadata = {
   title: 'Iris',
@@ -20,6 +21,9 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: '#C8FF00',
+  // La página ocupa toda la pantalla y deja ella el lugar de las barras (ver --sat en
+  // globals.css). Sin esto el navegador informa que miden 0 aunque nos tapen.
+  viewportFit: 'cover',
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -34,6 +38,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         />
       </head>
       <body>
+        <SafeAreaFallback />
         <AuthProvider>
           <PWARegister />
           {children}

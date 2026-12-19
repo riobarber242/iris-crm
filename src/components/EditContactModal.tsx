@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { InfoCategorias } from '@/components/ui/InfoCategorias';
+import { safePad } from '@/lib/safe-area';
 
 // Modal de edición de un contacto existente. Permite editar usuario de casino,
 // nombre, teléfono y estado. Postea a PATCH /api/contacts; el backend valida y
@@ -21,7 +22,7 @@ function phoneDigits(raw: string): string {
 
 const overlay: React.CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000,
-  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px',
+  display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20),
 };
 const card: React.CSSProperties = {
   background: '#fff', borderRadius: '16px', width: '100%', maxWidth: '440px',

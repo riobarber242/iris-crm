@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import { safePad } from '@/lib/safe-area';
 
 // Configuración de casino de un tenant, para el admin global (Admin → Tenants →
 // 🎰 Casino). Genérico: el formulario se arma con los campos que declara cada
@@ -37,7 +38,7 @@ interface CasinoState {
 
 const overlay: React.CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(10,11,6,0.5)', zIndex: 990,
-  display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '40px 16px', overflowY: 'auto',
+  display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: safePad(40, 16), overflowY: 'auto',
 };
 const panel: React.CSSProperties = {
   background: '#fff', borderRadius: '20px', padding: '22px', width: '100%', maxWidth: '620px',

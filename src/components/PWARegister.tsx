@@ -357,7 +357,7 @@ export default function PWARegister() {
     {/* ── Nueva versión disponible. Arriba: abajo taparía el casillero del chat ── */}
     {showUpdate && (
       <div style={{
-        position: 'fixed', top: 'calc(env(safe-area-inset-top, 0px) + 14px)', left: '50%', transform: 'translateX(-50%)',
+        position: 'fixed', top: 'calc(var(--sat) + 14px)', left: '50%', transform: 'translateX(-50%)',
         zIndex: 9999, width: 'max-content', maxWidth: 'calc(100vw - 32px)',
       }}>
         <div style={{ ...bannerStyle, border: '1px solid #C8FF00' }} role="status">
@@ -370,7 +370,7 @@ export default function PWARegister() {
     {showPush && (
     <div
       style={{
-        position: 'fixed', bottom: '16px', left: '50%', transform: 'translateX(-50%)',
+        position: 'fixed', bottom: 'calc(16px + var(--sab))', left: '50%', transform: 'translateX(-50%)',
         zIndex: 9999, display: 'flex', flexDirection: 'column', gap: '10px',
         alignItems: 'center', maxWidth: 'calc(100vw - 32px)',
       }}

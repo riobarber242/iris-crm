@@ -5,6 +5,7 @@ import { ChannelBadge } from '@/components/ui/ChannelBadge';
 import { fetchWithTimeout } from '@/lib/fetchWithTimeout';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { arLabel, arParts, arToISO, buttonLink, MAX_BUTTON_TEXT, MAX_TEXT, MAX_TEXT_WITH_PHOTO, photoProblem, postProblem, scheduleProblem, STEP_MINUTES, type PostStatus } from '@/lib/telegram/channel-post';
+import { safePad } from '@/lib/safe-area';
 
 type Channel = { id: string; title: string; username: string | null };
 type Post = {
@@ -380,8 +381,8 @@ export default function CanalClient() {
       </section>
 
       {deleting && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="canal-eliminar" style={{ background: '#fff', borderRadius: '18px', padding: '20px', width: '100%', maxWidth: '420px', maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: safePad(16) }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="canal-eliminar" style={{ background: '#fff', borderRadius: '18px', padding: '20px', width: '100%', maxWidth: '420px', maxHeight: 'min(90vh, 100%)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
             <h3 id="canal-eliminar" style={{ margin: 0, fontSize: '17px', fontWeight: 900, color: '#111' }}>{deleting.refused ? '¿Sacarla solo del historial?' : '¿Eliminar esta publicación?'}</h3>
             <p style={{ margin: 0, background: '#f5f5f5', borderRadius: '10px', padding: '10px 12px', fontSize: '13.5px', color: '#222', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: '90px', overflowY: 'auto' }}>{deleting.post.text || '📷 Foto sin texto'}</p>
             {deleting.error && <p role="alert" style={{ margin: 0, fontSize: '13.5px', fontWeight: 700, color: '#b3261e' }}>{deleting.error}</p>}
@@ -400,8 +401,8 @@ export default function CanalClient() {
       )}
 
       {confirming && channel && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="canal-confirmar" style={{ background: '#fff', borderRadius: '18px', padding: '20px', width: '100%', maxWidth: '460px', maxHeight: '90vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: safePad(16) }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="canal-confirmar" style={{ background: '#fff', borderRadius: '18px', padding: '20px', width: '100%', maxWidth: '460px', maxHeight: 'min(90vh, 100%)', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '12px', boxSizing: 'border-box' }}>
             <h3 id="canal-confirmar" style={{ margin: 0, fontSize: '17px', fontWeight: 900, color: '#111', overflowWrap: 'anywhere' }}>{slot ? `¿Programar para el ${arLabel(arToISO(slot.date, slot.time))} en "${channel.title}"?` : `¿Publicar ahora en "${channel.title}"?`}</h3>
             <p style={{ margin: 0, fontSize: '13px', color: '#666' }}>{channel.username ? `Canal público @${channel.username}.` : 'Canal privado.'} {slot && 'Hora argentina. '}Lo van a ver todos los suscriptores.</p>
             {moving && <p style={{ margin: 0, fontSize: '13px', fontWeight: 700, color: '#b3261e' }}>Ojo: estaba programada para &quot;{editing.channel}&quot;. Ahora va a salir en &quot;{channel.title}&quot;.</p>}

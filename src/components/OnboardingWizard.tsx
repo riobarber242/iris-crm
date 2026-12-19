@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { irisSystemPrompt } from '@/lib/system-prompt';
+import { safePad } from '@/lib/safe-area';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Wizard de alta de un agente nuevo (admin-driven). 6 pasos guiados:
@@ -366,7 +367,7 @@ function CredCard({ cred }: { cred: CreatedCredential }) {
 
 const overlay: React.CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 1000,
-  display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '40px 16px', overflowY: 'auto',
+  display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: safePad(40, 16), overflowY: 'auto',
 };
 const panel: React.CSSProperties = {
   background: '#fff', borderRadius: '20px', padding: '24px', width: '100%', maxWidth: '620px',

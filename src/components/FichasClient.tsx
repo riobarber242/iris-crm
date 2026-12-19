@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { getSupabaseBrowser } from '@/lib/supabase-browser';
 import { useAuth } from '@/components/AuthProvider';
+import { safePad } from '@/lib/safe-area';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Pantalla de Caja de fichas (solo admin/agent). Parte 2: stock del pozo,
@@ -838,7 +839,7 @@ export default function FichasClient() {
       {traspasoOpen && data && (
         <div
           onClick={() => { if (!busy) setTraspasoOpen(false); }}
-          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
+          style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: safePad(20) }}
         >
           <div onClick={(e) => e.stopPropagation()} style={{ background: '#fff', borderRadius: '16px', maxWidth: '400px', width: '100%', padding: '22px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
             <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 800 }}>Traspasar entre billeteras</h3>

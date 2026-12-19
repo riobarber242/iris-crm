@@ -353,13 +353,13 @@ export function AdminShell({ children, initialPlan, hasChannel }: { children: Re
         top: 0,
         zIndex: 50,
         width: '100%',
-        height: `${BANNER_H}px`,
+        height: `calc(${BANNER_H}px + var(--sat))`, // el negro sigue debajo de la barra de estado
         background: '#0a0a0a',
         boxShadow: '0 4px 12px rgba(0,0,0,0.5)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
-        padding: '0 32px',
+        padding: 'var(--sat) 32px 0',
         flexShrink: 0,
       }}>
 
@@ -493,11 +493,11 @@ export function AdminShell({ children, initialPlan, hasChannel }: { children: Re
           background: '#FFFFFF',
           display: 'flex',
           flexDirection: 'column',
-          padding: '20px 14px',
+          padding: '20px 14px calc(20px + var(--sab))',
           boxShadow: '2px 0 12px rgba(0,0,0,0.06)',
           position: 'sticky',
-          top: `${BANNER_H}px`,
-          height: `calc(100vh - ${BANNER_H}px)`,
+          top: `calc(${BANNER_H}px + var(--sat))`,
+          height: `calc(100dvh - ${BANNER_H}px - var(--sat))`,
           overflowY: 'auto',
           zIndex: 100,
         }}>
@@ -626,7 +626,7 @@ export function AdminShell({ children, initialPlan, hasChannel }: { children: Re
         </aside>
 
         {/* ── CONTENT ── */}
-        <main className="app-main" style={{ flex: 1, padding: '24px', overflowX: 'hidden', minWidth: 0 }}>
+        <main className="app-main" style={{ flex: 1, padding: '24px 24px calc(24px + var(--sab))', overflowX: 'hidden', minWidth: 0 }}>
           {children}
         </main>
 

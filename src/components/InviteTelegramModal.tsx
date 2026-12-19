@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChannelBadge } from '@/components/ui/ChannelBadge';
+import { safePad } from '@/lib/safe-area';
 
 type Account = { id: string; label: string; username: string | null; problem: string | null };
 
@@ -58,11 +59,11 @@ export default function InviteTelegramModal({ contactId, onMessage, onClose }: {
   return (
     <div
       onClick={() => { if (!busy) onClose(); }}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px' }}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: safePad(16) }}
     >
       <div
         role="dialog" aria-modal="true" aria-labelledby="invite-title" onClick={(e) => e.stopPropagation()}
-        style={{ background: '#fff', borderRadius: '18px', padding: '22px', width: '100%', maxWidth: '420px', maxHeight: '90vh', overflowY: 'auto', boxShadow: '0 12px 40px rgba(0,0,0,0.25)', display: 'flex', flexDirection: 'column', gap: '12px' }}
+        style={{ background: '#fff', borderRadius: '18px', padding: '22px', width: '100%', maxWidth: '420px', maxHeight: 'min(90vh, 100%)', overflowY: 'auto', boxShadow: '0 12px 40px rgba(0,0,0,0.25)', display: 'flex', flexDirection: 'column', gap: '12px' }}
       >
         <h3 id="invite-title" style={{ margin: 0, fontSize: '17px', fontWeight: 900, color: '#111' }}>Invitar a Telegram</h3>
         {!error && (!accounts || working) && <p style={{ margin: 0, fontSize: '13px', color: '#666' }}>Armando la invitación…</p>}

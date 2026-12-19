@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { safePad } from '@/lib/safe-area';
 
 // Página PÚBLICA (sin login), pensada para compartirle al cliente. El acceso lo
 // habilita el middleware: '/info' está en PUBLIC_PREFIXES. Mismo patrón que
@@ -18,7 +19,7 @@ const NARANJA = '#FF5500';
 const page: React.CSSProperties = {
   minHeight: '100vh', background: '#111', color: '#e8e8e8',
   fontFamily: '"DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-  padding: '40px 20px 72px', lineHeight: 1.65,
+  padding: safePad(40, 20, 72), lineHeight: 1.65,
 };
 const wrap: React.CSSProperties = { maxWidth: '720px', margin: '0 auto' };
 const kicker: React.CSSProperties = {

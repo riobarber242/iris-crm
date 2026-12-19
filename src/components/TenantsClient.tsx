@@ -5,6 +5,7 @@ import OnboardingWizard from './OnboardingWizard';
 import AdminTenantNumbersModal, { AdminWaNumber, numbersHealth } from './AdminTenantNumbersModal';
 import AdminTenantCasinoModal from './AdminTenantCasinoModal';
 import { PLANS, planLabel } from '@/lib/plan';
+import { safePad } from '@/lib/safe-area';
 
 type Tenant = {
   id: string;
@@ -506,7 +507,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 const overlay: React.CSSProperties = {
   position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 1000,
-  display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '40px 16px', overflowY: 'auto',
+  display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: safePad(40, 16), overflowY: 'auto',
 };
 const panel: React.CSSProperties = {
   background: '#fff', borderRadius: '20px', padding: '24px', width: '100%', maxWidth: '560px',
