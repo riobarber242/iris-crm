@@ -33,6 +33,20 @@ export async function setTenantSetting(tenantId: string, key: string, value: str
   return error?.message ?? null;
 }
 
+// Modo OFFLINE: si está activo, el bot solo manda el aviso de "no operamos".
+// Default false (fail-closed: ante error NO se asume offline).
+export async function getOfflineMode(tenantId: string): Promise<boolean> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from('settings').select('value').eq('key', 'offline_mode').eq('tenant_id', tenantId).limit(1).maybeSingle();
+    if (error) { console.warn('[getOfflineMode] Error leyendo settings:', error.message); return false; }
+    return data?.value === 'true';
+  } catch (err) {
+    console.warn('[getOfflineMode] Excepción:', err);
+    return false;
+  }
+}
+
 export async function getOfflineMsg(tenantId: string): Promise<string> {
   const v = await getTenantSetting(tenantId, 'offline_msg');
   return v && v.trim() ? v : DEFAULT_OFFLINE_MSG;

@@ -62,10 +62,14 @@ async function createInvite(opts: InviteFor & { username: string }): Promise<str
   return `¡Hola! También podés escribirnos por Telegram. Tocá este link y después Enviar: ${link}. El link es personal, no lo reenvíes.`;
 }
 
+// joined: lo unió este mensaje. already: ya lo había unido otro. refused: no se unió, y el
+// motivo listo para mostrarle al equipo.
+type Redeemed = { status: 'joined' | 'already'; contactId: string } | { status: 'refused'; reason: string };
+
 // Un contacto que está solo en Telegram mandó un mensaje. Si trae un código que vale, lo
-// une y devuelve el contacto que quedó; si no, null y el mensaje sigue como cualquier otro.
+// une con su WhatsApp. Sin código, null y el mensaje sigue como cualquier otro.
 // Tira si la base no responde, para que Telegram reintente.
-export async function redeemLinkCode(tenantId: string, telegramContactId: string, text: unknown): Promise<string | null> {
+export async function redeemLinkCode(tenantId: string, telegramContactId: string, text: unknown): Promise<Redeemed | null> {
   const code = codeInText(text);
   if (!code) return null;
 
@@ -74,7 +78,7 @@ export async function redeemLinkCode(tenantId: string, telegramContactId: string
   });
   if (error) throw new Error(`No se pudo canjear el código: ${error.message}`);
   const res = data as { ok: boolean; error?: string; contact_id?: string; merge_id?: string; already?: boolean };
-  if (res?.ok && res.already) return res.contact_id ?? null;
+  if (res?.ok && res.already) return { status: 'already', contactId: res.contact_id! };
 
   // De quién era el código: para el registro, se haya podido unir o no.
   const { data: invite } = await supabaseAdmin
@@ -82,16 +86,19 @@ export async function redeemLinkCode(tenantId: string, telegramContactId: string
     .eq('tenant_id', tenantId).eq('code', code).maybeSingle();
 
   if (!res?.ok) {
+    const expired = !!invite && new Date(invite.expires_at).getTime() <= Date.now();
     // Código bueno que no se pudo usar (por ejemplo, usuarios de casino distintos): queda
     // anotado en el contacto invitado. Uno inventado, vencido o usado no deja rastro.
-    if (invite && !invite.used_at && new Date(invite.expires_at).getTime() > Date.now()) {
+    if (invite && !invite.used_at && !expired) {
       after(logActivity({
         tenantId, actor: { name: 'Link de Telegram' }, action: ACTIVITY.CONTACT_LINK_REFUSED,
         objectType: 'contact', objectId: invite.contact_id,
         details: { telegram_contact_id: telegramContactId, motivo: res?.error ?? null },
       }));
     }
-    return null;
+    const reason = !invite ? 'El código no existe.' : invite.used_at ? 'El código ya se usó.' : expired ? 'El código está vencido.'
+      : res?.error ?? 'Motivo desconocido.';
+    return { status: 'refused', reason };
   }
 
   const contactId = res.contact_id!;
@@ -104,5 +111,5 @@ export async function redeemLinkCode(tenantId: string, telegramContactId: string
       actor: { id: invite?.created_by ?? null, name: invite?.created_by_name ?? null },
     });
   });
-  return contactId;
+  return { status: 'joined', contactId };
 }

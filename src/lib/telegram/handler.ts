@@ -4,7 +4,8 @@ import { insertMessage } from '@/lib/messages';
 import { notifyContactAgents } from '@/lib/push';
 import { isOptOutRequest, markClientOptOut } from '@/lib/campaigns/optouts';
 import { applyBusinessConnection, readTelegramSecret, type TelegramAccount } from './accounts';
-import { redeemLinkCode } from './link-code';
+import { codeInText, redeemLinkCode } from './link-code';
+import { noteCodeRefused, replyJoined } from './joined-reply';
 import { fetchTelegramMedia, inboundMedia, logInboundFailure } from './media';
 import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConnection } from './client';
 
@@ -14,7 +15,8 @@ import { callTelegram, telegramDisplayName, TelegramApiError, type BusinessConne
 // Contrato con la ruta: si tira, se responde 500 y Telegram reintenta. Por eso todo
 // error de base se propaga, y los repetidos los frena el índice único de messages.
 //
-// Acá no hay bot: IRIS solo guarda y avisa. Responden los operadores.
+// Acá no hay bot: IRIS guarda y avisa, y responden los operadores. La única respuesta
+// automática es la bienvenida a quien se une con su código (joined-reply.ts).
 
 // Cuentas propias de Telegram: avisos de servicio, @replies, códigos de verificación y
 // @BotFather (es un bot, pero su usuario no termina en "bot"; ahí viajan los tokens).
@@ -118,8 +120,21 @@ async function processMessage(received: TelegramAccount, message: any): Promise<
   // Llegó por el link "Invitar a Telegram": se une con su WhatsApp y sigue como ese
   // contacto. También si es un reintento: la vez anterior pudo fallar justo acá.
   if (!outgoing && contact.phone === null) {
-    const mergedId = await redeemLinkCode(account.tenant_id, contact.id, message.text);
-    if (mergedId) contact = await contactById(account.tenant_id, mergedId) ?? contact;
+    const code = await redeemLinkCode(account.tenant_id, contact.id, message.text);
+    if (code?.status === 'joined') {
+      after(replyJoined({ tenantId: account.tenant_id, contactId: code.contactId, accountId: account.id }));
+    }
+    if (code?.status === 'refused') {
+      // Mandó el código dos veces casi juntas y el otro mensaje ya lo unió: no hay nada que avisar.
+      const current = await contactByChat(account.tenant_id, chatId);
+      if (current?.phone) contact = current;
+      else await noteCodeRefused({ tenantId: account.tenant_id, contactId: contact.id, accountId: account.id, key }, `No se pudo unir con su WhatsApp. ${code.reason}`);
+    } else if (code) {
+      contact = await contactById(account.tenant_id, code.contactId) ?? contact;
+    }
+  } else if (!outgoing && !repeated && codeInText(message.text)) {
+    await noteCodeRefused({ tenantId: account.tenant_id, contactId: contact.id, accountId: account.id, key },
+      'Mandó un código de invitación, pero ya estaba unido. No se cambió nada.');
   }
   if (repeated) return 'repetido';
 
@@ -178,18 +193,19 @@ async function contactById(tenantId: string, id: string): Promise<any> {
   return data;
 }
 
+async function contactByChat(tenantId: string, chatId: number): Promise<any> {
+  const { data, error } = await supabaseAdmin
+    .from('contacts').select(CONTACT_COLS)
+    .eq('tenant_id', tenantId).eq('telegram_chat_id', chatId).maybeSingle();
+  if (error) throw new Error(`No se pudo leer el contacto: ${error.message}`);
+  return data;
+}
+
 async function findOrCreateContact(tenantId: string, chatId: number, chat: any): Promise<any> {
-  const find = async () => {
-    const { data, error } = await supabaseAdmin
-      .from('contacts').select(CONTACT_COLS)
-      .eq('tenant_id', tenantId).eq('telegram_chat_id', chatId).maybeSingle();
-    if (error) throw new Error(`No se pudo leer el contacto: ${error.message}`);
-    return data;
-  };
   // telegram_name y NO name: un trigger copia `name` al usuario del casino.
   const names = { telegram_name: telegramDisplayName(chat), telegram_username: chat.username ?? null };
 
-  const existing = await find();
+  const existing = await contactByChat(tenantId, chatId);
   if (existing) {
     if (existing.telegram_name !== names.telegram_name || existing.telegram_username !== names.telegram_username) {
       const { error } = await supabaseAdmin.from('contacts').update(names).eq('id', existing.id).eq('tenant_id', tenantId);
@@ -204,7 +220,7 @@ async function findOrCreateContact(tenantId: string, chatId: number, chat: any):
     .select(CONTACT_COLS).single();
   if (!error) return data;
   // Dos mensajes a la vez de alguien nuevo: el otro lo creó primero.
-  const other = error.code === '23505' ? await find() : null;
+  const other = error.code === '23505' ? await contactByChat(tenantId, chatId) : null;
   if (other) return other;
   throw new Error(`No se pudo crear el contacto: ${error.message}`);
 }

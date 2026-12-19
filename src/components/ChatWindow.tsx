@@ -417,7 +417,7 @@ const MessageList = React.memo(function MessageList({
       const isBot   = m.role === 'assistant';
       const isHuman = m.role === 'human';
       // Etiqueta superior solo para bot y cliente; el humano lleva firma abajo.
-      const roleLabel = isBot ? (m.telegram_message_key ? 'Automático de Telegram' : 'Iris 🤖') : 'Cliente';
+      const roleLabel = isBot ? (m.telegram_message_key && !m.agent_name ? 'Automático de Telegram' : 'Iris 🤖') : 'Cliente';
       // Firma del operador/agente debajo del mensaje manual (ej: "jessica · operador").
       // Si el mensaje no tiene autor guardado (mensajes viejos), no se muestra
       // firma (nada de "null" ni un genérico raro).

@@ -2,7 +2,7 @@ import axios from 'axios';
 import { verifyMetaSignature } from './verify';
 import { sendWhatsAppText, resolveCreds, withTransientRetry } from './client';
 import { readWaSecret } from './wa-secrets';
-import { getOfflineMsg } from '../bot-config';
+import { getOfflineMode, getOfflineMsg } from '../bot-config';
 import { supabaseAdmin } from '../db';
 import { irisSystemPrompt } from '../system-prompt';
 import { inferProvinciaFromPhone } from '../phone-province';
@@ -1274,20 +1274,6 @@ async function hasActiveOperator(tenantId: string): Promise<boolean> {
   } catch (err) {
     console.warn('[hasActiveOperator] Excepción:', err);
     return true; // fail open
-  }
-}
-
-// Modo OFFLINE: si está activo, el bot solo manda el aviso de "no operamos".
-// Default false (fail-closed: ante error NO se asume offline).
-async function getOfflineMode(tenantId: string): Promise<boolean> {
-  try {
-    const { data, error } = await supabaseAdmin
-      .from('settings').select('value').eq('key', 'offline_mode').eq('tenant_id', tenantId).limit(1).maybeSingle();
-    if (error) { console.warn('[getOfflineMode] Error leyendo settings:', error.message); return false; }
-    return data?.value === 'true';
-  } catch (err) {
-    console.warn('[getOfflineMode] Excepción:', err);
-    return false;
   }
 }
 
