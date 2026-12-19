@@ -16,6 +16,7 @@ export const AUTO_INVITE_FLAG_KEY    = 'telegram_auto_invite';         // 'true'
 export const AUTO_INVITE_ACCOUNT_KEY = 'telegram_auto_invite_account'; // telegram_accounts.id
 
 const REPEAT_MS = 60 * 60_000;
+const SAME_REQUEST_MS = 2 * 60_000;
 const ACTOR = { id: null, name: 'Respuesta automática' };
 
 // Solo la palabra, sin importar mayúsculas, espacios, signos o emojis.
@@ -30,15 +31,16 @@ type Incoming = { tenantId: string; contactId: string; to: string; numberId: str
 export async function replyTelegramInvite(m: Incoming): Promise<boolean> {
   if ((await getTenantSetting(m.tenantId, AUTO_INVITE_FLAG_KEY)) !== 'true') return false;
 
-  let text: string, accountId: string | null;
+  let text: string, accountId: string | null, claimed = false;
   try {
-    if (await recentlyInvited(m) || !(await claim(m))) return false;
+    claimed = !(await recentlyInvited(m)) && await claim(m);
+    if (!claimed) return await justClaimed(m);
     accountId = await getTenantSetting(m.tenantId, AUTO_INVITE_ACCOUNT_KEY);
     if (!accountId) throw new InviteProblem('Falta elegir la cuenta de Telegram en Configuración.');
     text = await inviteMessage({ tenantId: m.tenantId, contactId: m.contactId, accountId, actor: ACTOR });
   } catch (err) {
     console.error('[auto-invite]', (err as Error).message);
-    await release(m);
+    if (claimed) await release(m);
     await warnOperators(m, err instanceof InviteProblem ? err.message : null);
     return false;
   }
@@ -102,6 +104,16 @@ async function claim(m: Incoming): Promise<boolean> {
     .or('blocked.is.null,blocked.eq.false')
     .or(`telegram_invited_at.is.null,telegram_invited_at.lt.${new Date(Date.now() - REPEAT_MS).toISOString()}`)
     .select('id');
+  if (error) throw new Error(error.message);
+  return data.length > 0;
+}
+
+// ¿Otro mensaje casi simultáneo, o el mismo aviso repetido por WhatsApp, ya la está
+// mandando? Entonces este no recibe nada: ni otra invitación ni el aviso de offline.
+async function justClaimed(m: Incoming): Promise<boolean> {
+  const { data, error } = await supabaseAdmin
+    .from('contacts').select('id').eq('id', m.contactId).eq('tenant_id', m.tenantId)
+    .gte('telegram_invited_at', new Date(Date.now() - SAME_REQUEST_MS).toISOString()).limit(1);
   if (error) throw new Error(error.message);
   return data.length > 0;
 }
