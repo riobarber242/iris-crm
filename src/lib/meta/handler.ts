@@ -3,6 +3,7 @@ import { verifyMetaSignature } from './verify';
 import { sendWhatsAppText, resolveCreds, withTransientRetry } from './client';
 import { readWaSecret } from './wa-secrets';
 import { getOfflineMode, getOfflineMsg } from '../bot-config';
+import { parseLinkButton } from '../link-button';
 import { supabaseAdmin } from '../db';
 import { irisSystemPrompt } from '../system-prompt';
 import { inferProvinciaFromPhone } from '../phone-province';
@@ -14,7 +15,7 @@ import { logAudioFailure } from '../audio/failures';
 import { fireClickAutoReply } from '../campaigns/click-autoreply-runner';
 import { removeSuppressions } from '../campaigns/suppressions';
 import { isOptOutRequest, markClientOptOut } from '../campaigns/optouts';
-import { autoInviteRejected, isTelegramWord, replyTelegramInvite } from '../telegram/auto-invite';
+import { inviteRejected, isTelegramWord, replyTelegramInvite } from '../telegram/auto-invite';
 import { planForTenant } from '../plan-guard';
 import { hasFeature } from '../plan';
 import { after } from 'next/server';
@@ -324,7 +325,7 @@ function pendingMediaJson(mType: string, mediaId: string, message: any): any {
 // Vista previa corta de un mensaje citado (reply-to), para mostrar arriba de la
 // burbuja "↩ Respondiendo a: …". Media → etiqueta con emoji; texto → recorte.
 function previewOf(content: string | null | undefined): string {
-  const c = (content ?? '').trim();
+  const c = (parseLinkButton(content)?.text ?? content ?? '').trim();
   if (!c) return 'Mensaje';
   try {
     const p = JSON.parse(c);
@@ -460,7 +461,7 @@ async function processStatus(status: any) {
   }
 
   if (newStat === 'failed') {
-    await autoInviteRejected(wamid).catch((err) => console.error('[auto-invite]', err?.message));
+    await inviteRejected(wamid).catch((err) => console.error('[invite]', err?.message));
   }
 
   // ── Tracking de campañas ────────────────────────────────────────────────────

@@ -14,6 +14,7 @@ export function previewText(content: string | null | undefined): string {
     if (p?._type === 'document') return p.pending || p.failed ? `📄 Documento${state(p)}` : `📄 ${p.filename || 'Documento'}`;
     if (p?._type === 'location') return '📍 Ubicación';
     if (p?._type === 'contacts') return '👤 Contacto';
+    if (p?._type === 'link_button') return p.text;
     if (p?._type === 'system_note') return `⚠️ ${p.text}`;
     if (p?._type === 'campaign_event') return p.text || 'Interacción de campaña';
   } catch { /* texto plano o literal viejo */ }

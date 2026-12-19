@@ -38,19 +38,19 @@ export async function freshAccount(account: TelegramAccount): Promise<TelegramAc
 
 type InviteFor = { tenantId: string; contactId: string; actor: { id: string | null; name: string | null } };
 
-// El mensaje de invitación a esa cuenta, con un código nuevo. Quien llama ya comprobó que
+// El link personal de invitación a esa cuenta, con un código nuevo. Quien llama ya comprobó que
 // el contacto es del cliente. Tira InviteProblem si con esa cuenta no se puede.
-export async function inviteMessage(opts: InviteFor & { accountId: string }): Promise<string> {
+export async function inviteLink(opts: InviteFor & { accountId: string }): Promise<string> {
   const saved = await accountById(opts.accountId, opts.tenantId);
   if (!saved) throw new InviteProblem('Esa cuenta de Telegram ya no existe.');
   const account = await freshAccount(saved);
   const problem = inviteProblem(account);
   if (problem) throw new InviteProblem(`${account.label ?? 'La cuenta'}: ${problem}`);
-  return createInvite({ ...opts, username: account.business_username! });
+  return createLink({ ...opts, username: account.business_username! });
 }
 
-// Guarda un código nuevo para ese contacto y arma el mensaje.
-async function createInvite(opts: InviteFor & { username: string }): Promise<string> {
+// Guarda un código nuevo para ese contacto y arma el link.
+async function createLink(opts: InviteFor & { username: string }): Promise<string> {
   const code = Array.from({ length: LENGTH }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
   const { error } = await supabaseAdmin.from('contact_link_codes').insert({
     tenant_id: opts.tenantId, contact_id: opts.contactId, code,
@@ -58,8 +58,7 @@ async function createInvite(opts: InviteFor & { username: string }): Promise<str
     expires_at: new Date(Date.now() + DAYS_VALID * 86_400_000).toISOString(),
   });
   if (error) throw new Error(`No se pudo guardar el código: ${error.message}`);
-  const link = `https://t.me/${opts.username}?text=${encodeURIComponent(`Hola, mi código es IRIS-${code}`)}`;
-  return `¡Hola! También podés escribirnos por Telegram. Tocá este link y después Enviar: ${link}. El link es personal, no lo reenvíes.`;
+  return `https://t.me/${opts.username}?text=${encodeURIComponent(`Hola, mi código es IRIS-${code}`)}`;
 }
 
 // joined: lo unió este mensaje. already: ya lo había unido otro. refused: no se unió, y el

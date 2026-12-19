@@ -4,6 +4,7 @@ import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMe
 import dynamic from 'next/dynamic';
 import { formatRelativeTime } from '@/lib/formatRelativeTime';
 import { linkify } from '@/lib/linkify';
+import { parseLinkButton } from '@/lib/link-button';
 import { motivoDeFallo } from '@/lib/meta-error';
 import { reportAudioFailure, flushAudioFailures } from '@/lib/audio/reportFailure';
 import { thumbUrl, fallbackToOriginal } from '@/lib/thumb';
@@ -350,6 +351,7 @@ type Row = {
   rel: string;
   fullDate?: string;
   text: React.ReactNode;
+  button: string | null; // mensaje con botón (link_button): lo que dice el botón
 };
 
 // Acciones de la lista. El padre las pasa envueltas en wrappers de identidad fija
@@ -398,7 +400,7 @@ const MessageList = React.memo(function MessageList({
 }: MessageListProps) {
   return (
     <>
-    {rows.map(({ m, i, media, body, rel, fullDate, text, event }) => {
+    {rows.map(({ m, i, media, body, rel, fullDate, text, button, event }) => {
       // Evento de sistema (p.ej. click de botón de campaña): chip centrado, no
       // burbuja. Cae en su lugar cronológico dentro del hilo (por created_at).
       if (event) {
@@ -629,7 +631,16 @@ const MessageList = React.memo(function MessageList({
             if (b.kind === 'unsupported') return <span style={{ fontSize: '14px', opacity: 0.85, fontStyle: 'italic' }}>⚠️ Mensaje no compatible (encuesta, mensaje efímero u otro tipo que WhatsApp no permite recibir por API)</span>;
             // pre-wrap: respeta los saltos de línea y renglones vacíos tal como
             // llegan a WhatsApp (avisos de recarga, credenciales del casino).
-            return <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</p>;
+            return (
+              <>
+                <p style={{ margin: 0, fontSize: '14px', lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</p>
+                {button && (
+                  <div title="El cliente lo recibió como un botón" style={{ marginTop: '8px', borderTop: '1px solid rgba(0,0,0,0.18)', paddingTop: '7px', textAlign: 'center', fontSize: '13px', fontWeight: 800 }}>
+                    ↗ {button} <span style={{ fontWeight: 500, opacity: 0.65 }}>(botón)</span>
+                  </div>
+                )}
+              </>
+            );
           })()}
 
           {/* "Enviar a verificar": solo en mensajes con imagen. Entrante →
@@ -695,7 +706,7 @@ const MessageList = React.memo(function MessageList({
             )}
             {/* Editar mensaje (solo CRM): staff, mensajes del equipo y solo
                 texto plano (no media). Oculto mientras se edita esta burbuja. */}
-            {SHOW_EDIT_DELETE_BUTTONS && canEdit && (m.role === 'human' || m.role === 'internal') && m.id && editingId !== m.id && !media && body.kind === 'text' && (
+            {SHOW_EDIT_DELETE_BUTTONS && canEdit && (m.role === 'human' || m.role === 'internal') && m.id && editingId !== m.id && !media && !button && body.kind === 'text' && (
               <button
                 type="button"
                 onClick={() => h.startEdit(m)}
@@ -1013,13 +1024,7 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
     setConfirming(false);
   }
 
-  // Invitar a Telegram: el mensaje queda escrito para que el operador lo revise y lo mande.
   const [inviteOpen, setInviteOpen] = useState(false);
-  const onInvite = useCallback((message: string) => {
-    setInviteOpen(false);
-    composerRef.current?.setText(message);
-    requestAnimationFrame(() => composerRef.current?.focus());
-  }, []);
   const closeInvite = useCallback(() => setInviteOpen(false), []);
 
   // Con algo adjunto se vuelve a revisar el archivo, porque cada canal acepta otros. Si no
@@ -1632,6 +1637,7 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
   async function retrySend(failed: Message) {
     if (loading || cooldown) return;
     if (parseMedia(failed.content)) return;
+    if (parseLinkButton(failed.content)) { setInviteOpen(true); return; } // lleva un código nuevo
     setMessages((m) => m.filter((x) => x !== failed));
     await sendText(failed.content, viaOf(failed) ?? via); // por donde había salido
   }
@@ -1900,16 +1906,21 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
     messages
       // Ocultar mensajes de reacción viejos guardados como texto. No son burbujas.
       .filter((m) => m.content !== 'reaction' && (m as any).type !== 'reaction')
-      .map((m, i) => ({
+      .map((m, i) => {
+        const link = parseLinkButton(m.content);
+        const content = link?.text ?? m.content;
+        return {
         m,
         i,
         media:    parseMedia(m.content),
         event:    parseCampaignEvent(m.content),
-        body:     classifyBody(m.content),
+        body:     classifyBody(content),
         rel:      m.created_at ? formatRelativeTime(m.created_at) : '',
         fullDate: m.created_at ? new Date(m.created_at).toLocaleString('es-AR') : undefined,
-        text:     linkify(m.content),
-      })),
+        text:     linkify(content),
+        button:   link?.button ?? null,
+        };
+      }),
     [messages]);
 
   // Handlers de la lista con identidad FIJA. Las funciones de arriba se recrean en
@@ -2137,7 +2148,7 @@ export default function ChatWindow({ contactId, isTelegram = false, canInvite = 
           </div>
         )}
 
-        {inviteOpen && <InviteTelegramModal contactId={contactId} onMessage={onInvite} onClose={closeInvite} />}
+        {inviteOpen && <InviteTelegramModal contactId={contactId} onSent={() => { closeInvite(); fetchMessages(); }} onClose={closeInvite} />}
 
         {createCasinoOpen && (
           <CasinoCreateUserModal

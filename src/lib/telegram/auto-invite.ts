@@ -1,12 +1,12 @@
-import axios from 'axios';
 import { after } from 'next/server';
 import { supabaseAdmin } from '@/lib/db';
 import { insertMessage } from '@/lib/messages';
 import { getTenantSetting } from '@/lib/bot-config';
-import { sendWhatsAppText } from '@/lib/meta/client';
 import { notifyContactAgents } from '@/lib/push';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
-import { inviteMessage, InviteProblem } from './link-code';
+import { parseLinkButton } from '@/lib/link-button';
+import { InviteProblem } from './link-code';
+import { resendWithoutButton, sendInvite, type InviteResult } from './send-invite';
 
 // Respuesta automática a "TELEGRAM": si un cliente de WhatsApp manda solo esa palabra, se
 // le contesta con la misma invitación del botón "Invitar a Telegram". Se prende por cliente
@@ -31,13 +31,15 @@ type Incoming = { tenantId: string; contactId: string; to: string; numberId: str
 export async function replyTelegramInvite(m: Incoming): Promise<boolean> {
   if ((await getTenantSetting(m.tenantId, AUTO_INVITE_FLAG_KEY)) !== 'true') return false;
 
-  let text: string, accountId: string | null, claimed = false;
+  let result: InviteResult, accountId: string | null, claimed = false;
   try {
     claimed = !(await recentlyInvited(m)) && await claim(m);
     if (!claimed) return await justClaimed(m);
     accountId = await getTenantSetting(m.tenantId, AUTO_INVITE_ACCOUNT_KEY);
     if (!accountId) throw new InviteProblem('Falta elegir la cuenta de Telegram en Configuración.');
-    text = await inviteMessage({ tenantId: m.tenantId, contactId: m.contactId, accountId, actor: ACTOR });
+    result = await sendInvite({
+      tenantId: m.tenantId, contactId: m.contactId, to: m.to, numberId: m.numberId, accountId, actor: ACTOR, author: { role: 'assistant' },
+    });
   } catch (err) {
     console.error('[auto-invite]', (err as Error).message);
     if (claimed) await release(m);
@@ -45,22 +47,11 @@ export async function replyTelegramInvite(m: Incoming): Promise<boolean> {
     return false;
   }
 
-  const { data: saved } = await insertMessage({ contact_id: m.contactId, role: 'assistant', content: text, tenant_id: m.tenantId });
-  const mark = async (fields: Record<string, unknown>) => {
-    if (!saved) return;
-    const { error } = await supabaseAdmin.from('messages').update(fields).eq('id', saved.id);
-    if (error) console.error('[auto-invite] No se pudo guardar el estado del mensaje:', error.message);
-  };
-  try {
-    const wamid = await sendWhatsAppText(m.to, text, m.tenantId, m.numberId);
-    await mark({ status: 'sent', whatsapp_message_id: wamid });
-  } catch (err) {
-    await mark({ status: 'failed' });
-    // Sin respuesta de WhatsApp no se sabe si salió: no se manda nada más, para que el
-    // cliente no reciba dos respuestas. El operador se entera igual.
-    const unsure = axios.isAxiosError(err) && !err.response;
+  if (result.outcome !== 'sent') {
+    // Si no se sabe si salió, no se manda nada más, para que no reciba dos respuestas.
+    const unsure = result.outcome === 'unsure';
     if (!unsure) await release(m);
-    await warnOperators(m, unsure ? 'WhatsApp no contestó: puede que le haya llegado.' : null);
+    await warnOperators(m, result.reason);
     return unsure;
   }
   after(logActivity({
@@ -70,18 +61,28 @@ export async function replyTelegramInvite(m: Incoming): Promise<boolean> {
   return true;
 }
 
-// WhatsApp avisó que un mensaje no se entregó. Si era una invitación automática, se avisa
-// a los operadores (una sola vez) y el cliente puede volver a pedirla.
-export async function autoInviteRejected(wamid: string): Promise<void> {
+// WhatsApp avisó que un mensaje no se entregó. Si era una invitación con botón, sale el
+// texto con link. Si tampoco sale y era automática, se avisa a los operadores (una sola
+// vez) y el cliente puede volver a pedirla.
+export async function inviteRejected(wamid: string): Promise<void> {
   const { data: msg } = await supabaseAdmin
-    .from('messages').select('tenant_id, contact_id')
-    .eq('whatsapp_message_id', wamid).eq('role', 'assistant').like('content', '%t.me/%IRIS-%').limit(1).maybeSingle();
+    .from('messages').select('id, role, content, tenant_id, contact_id, whatsapp_number_id')
+    .eq('whatsapp_message_id', wamid).neq('role', 'user').like('content', '%t.me/%IRIS-%').limit(1).maybeSingle();
   if (!msg) return;
   const { data: contact } = await supabaseAdmin
-    .from('contacts').select('phone, name, assigned_agent_id').eq('id', msg.contact_id).eq('tenant_id', msg.tenant_id).maybeSingle();
+    .from('contacts').select('phone, name, assigned_agent_id, telegram_chat_id, blocked').eq('id', msg.contact_id).eq('tenant_id', msg.tenant_id).maybeSingle();
+  if (!contact) return;
+
+  let reason: string | null = 'WhatsApp no la entregó.';
+  const link = parseLinkButton(msg.content);
+  if (link && contact.phone && !contact.telegram_chat_id && !contact.blocked) {
+    const again = await resendWithoutButton(wamid, msg.id, link.url, { tenantId: msg.tenant_id, to: contact.phone, numberId: msg.whatsapp_number_id });
+    if (!again || again.outcome === 'sent') return;
+    reason = again.reason;
+  }
   const m = { tenantId: msg.tenant_id, contactId: msg.contact_id };
-  if (!contact || !(await release(m))) return;
-  await warnOperators({ ...m, agentId: contact.assigned_agent_id, who: contact.name || contact.phone }, 'WhatsApp no la entregó.');
+  if (msg.role !== 'assistant' || !(await release(m))) return;
+  await warnOperators({ ...m, agentId: contact.assigned_agent_id, who: contact.name || contact.phone }, reason);
 }
 
 // ¿Ya salió una invitación en la última hora, automática o de un operador?

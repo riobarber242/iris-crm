@@ -145,6 +145,30 @@ export async function withTransientRetry<T>(context: string, fn: () => Promise<T
   }
 }
 
+// Texto con un botón que abre un link (interactive cta_url). Solo con la ventana de 24 h
+// abierta. Límites de Meta: 1.024 caracteres de texto y 20 el botón. Devuelve el wamid.
+export async function sendWhatsAppLinkButton(
+  to: string, msg: { text: string; button: string; url: string }, tenantId?: string, numberId?: string | null,
+): Promise<string | null> {
+  const { token, phoneId } = await resolveCreds(tenantId, numberId);
+  const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json; charset=utf-8' };
+  const interactive = {
+    type: 'cta_url', body: { text: msg.text },
+    action: { name: 'cta_url', parameters: { display_text: msg.button, url: msg.url } },
+  };
+
+  try {
+    const res = await withTransientRetry(`sendWhatsAppLinkButton → ${to}`, () =>
+      axios.post(`${BASE_URL}/${phoneId}/messages`,
+        { messaging_product: 'whatsapp', recipient_type: 'individual', to, type: 'interactive', interactive }, { headers, timeout: 15000 }),
+    );
+    return res.data?.messages?.[0]?.id ?? null;
+  } catch (err: any) {
+    logApiError('sendWhatsAppLinkButton', err);
+    throw err;
+  }
+}
+
 // Devuelve el wamid (id del mensaje en WhatsApp) para poder matchear luego los
 // webhooks de status (ticks) y reacciones. null si no vino en la respuesta.
 export async function sendWhatsAppText(to: string, text: string, tenantId?: string, numberId?: string | null): Promise<string | null> {
