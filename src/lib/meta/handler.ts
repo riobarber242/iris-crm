@@ -14,6 +14,7 @@ import { logAudioFailure } from '../audio/failures';
 import { fireClickAutoReply } from '../campaigns/click-autoreply-runner';
 import { removeSuppressions } from '../campaigns/suppressions';
 import { isOptOutRequest, markClientOptOut } from '../campaigns/optouts';
+import { autoInviteRejected, isTelegramWord, replyTelegramInvite } from '../telegram/auto-invite';
 import { planForTenant } from '../plan-guard';
 import { hasFeature } from '../plan';
 import { after } from 'next/server';
@@ -458,6 +459,10 @@ async function processStatus(status: any) {
     }
   }
 
+  if (newStat === 'failed') {
+    await autoInviteRejected(wamid).catch((err) => console.error('[auto-invite]', err?.message));
+  }
+
   // ── Tracking de campañas ────────────────────────────────────────────────────
   // Si este wamid pertenece a un envío de campaña, refleja el tick en
   // campaign_message_status e incrementa el contador de la campaña UNA sola vez
@@ -862,6 +867,20 @@ async function processMessage(
     `[webhook] bot_enabled=${botEnabled} | contact.id=${contact.id}` +
     ` status=${contact.status} conversation_state=${contact.conversation_state ?? 'null'}`,
   );
+
+  // ── "TELEGRAM" → invitación automática (si el cliente la tiene prendida) ────
+  // Va antes del modo offline y del bot: si sale, es la única respuesta.
+  if (type === 'text' && !contact.blocked && isTelegramWord(text) && await replyTelegramInvite({
+    tenantId, contactId: contact.id, to: from, numberId,
+    agentId: contact.assigned_agent_id ?? null, who: contact.name || contact.phone,
+  })) {
+    // Un número nuevo arranca con el bot en su próximo mensaje, como si recién llegara.
+    if (isNew && botEnabled) {
+      const { error } = await supabaseAdmin.from('contacts').update({ conversation_state: 'greeting' }).eq('id', contact.id);
+      if (error) console.warn('[auto-invite] No se pudo dejar listo el bot:', error.message);
+    }
+    return;
+  }
 
   // ── Reply helper ───────────────────────────────────────────────────────────
   // `handoff: true` = el bot cierra su flujo y la conversación queda para un

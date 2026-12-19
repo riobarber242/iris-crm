@@ -4,6 +4,7 @@ import { getSessionAgent } from '@/lib/current-agent';
 import {
   AUTO_MSG_FLAG_KEY,
   AUTO_MSG_TEMPLATE_KEY,
+  AUTO_MSG_TELEGRAM_TEMPLATE_KEY,
   AUTO_MSG_DEFAULT_TEMPLATE,
   AUTO_MSG_MAX_LEN,
 } from '@/lib/auto-msg';
@@ -11,16 +12,22 @@ import {
 // Configuración de la notificación automática "recarga confirmada":
 //   · enabled  (flag on/off, key AUTO_MSG_FLAG_KEY).
 //   · template (texto con las variables $monto y $bono, key AUTO_MSG_TEMPLATE_KEY).
+//   · telegramTemplate (el de las cargas por Telegram; vacío = el mismo de siempre).
 // El template se renderiza al verificar una carga (ver comprobantes/route.ts).
 
 export async function GET() {
   const session = await getSessionAgent();
   if (!session) return new NextResponse('No autenticado', { status: 401 });
 
-  const { data } = await supabaseAdmin
-    .from('settings').select('key, value')
-    .eq('tenant_id', session.tenant_id)
-    .in('key', [AUTO_MSG_FLAG_KEY, AUTO_MSG_TEMPLATE_KEY]);
+  const [{ data }, { count }] = await Promise.all([
+    supabaseAdmin
+      .from('settings').select('key, value')
+      .eq('tenant_id', session.tenant_id)
+      .in('key', [AUTO_MSG_FLAG_KEY, AUTO_MSG_TEMPLATE_KEY, AUTO_MSG_TELEGRAM_TEMPLATE_KEY]),
+    supabaseAdmin
+      .from('telegram_accounts').select('id', { count: 'exact', head: true })
+      .eq('tenant_id', session.tenant_id).is('removed_at', null),
+  ]);
 
   const byKey = new Map((data ?? []).map((r: any) => [r.key, r.value]));
   const flag     = byKey.get(AUTO_MSG_FLAG_KEY);
@@ -29,6 +36,8 @@ export async function GET() {
   return NextResponse.json({
     enabled:  flag !== 'false',                          // default activado
     template: (template && String(template)) || AUTO_MSG_DEFAULT_TEMPLATE,
+    telegramTemplate: byKey.get(AUTO_MSG_TELEGRAM_TEMPLATE_KEY) ?? '',
+    hasTelegram: !!count,
   });
 }
 
@@ -62,6 +71,14 @@ export async function POST(request: Request) {
       return new NextResponse(`El mensaje es demasiado largo (máx. ${AUTO_MSG_MAX_LEN})`, { status: 400 });
     }
     await setKey(AUTO_MSG_TEMPLATE_KEY, template);
+  }
+
+  if (typeof body.telegramTemplate === 'string') {
+    const template = body.telegramTemplate.trim();
+    if (template.length > AUTO_MSG_MAX_LEN) {
+      return new NextResponse(`El mensaje es demasiado largo (máx. ${AUTO_MSG_MAX_LEN})`, { status: 400 });
+    }
+    await setKey(AUTO_MSG_TELEGRAM_TEMPLATE_KEY, template);
   }
 
   return NextResponse.json({ ok: true });

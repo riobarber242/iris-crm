@@ -3,6 +3,7 @@ import { after } from 'next/server';
 import { supabaseAdmin } from '@/lib/db';
 import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { afterMerge } from '@/lib/contact-merge';
+import { accountById, refreshConnection, type TelegramAccount } from './accounts';
 
 // Link "Invitar a Telegram": abre el chat con la cuenta del cliente con un mensaje ya
 // escrito que lleva un código. Cuando la persona lo manda, su Telegram se une al contacto
@@ -18,11 +19,38 @@ export function codeInText(text: unknown): string | null {
   return typeof text === 'string' ? text.match(PATTERN)?.[1]?.toUpperCase() ?? null : null;
 }
 
-// Guarda un código nuevo para ese contacto y devuelve el mensaje para el operador. Quien
-// llama ya comprobó que el contacto y la cuenta son del cliente.
-export async function createInvite(opts: {
-  tenantId: string; contactId: string; username: string; actor: { id: string | null; name: string | null };
-}): Promise<string> {
+// Motivo para mostrar por el que no se puede invitar.
+export class InviteProblem extends Error {}
+
+export const inviteProblem = (a: TelegramAccount) =>
+  !a.business_enabled ? 'Está desconectada de IRIS.'
+  : !a.business_username ? 'No tiene @usuario. Hay que ponerle uno en Telegram → Ajustes.' : null;
+
+// El @usuario al día, porque el link se arma con él. Si Telegram no contesta, queda el guardado.
+export async function freshAccount(account: TelegramAccount): Promise<TelegramAccount> {
+  try {
+    return await refreshConnection(account);
+  } catch (err) {
+    console.warn('[link-code] No se pudo releer la cuenta:', (err as Error).message);
+    return account;
+  }
+}
+
+type InviteFor = { tenantId: string; contactId: string; actor: { id: string | null; name: string | null } };
+
+// El mensaje de invitación a esa cuenta, con un código nuevo. Quien llama ya comprobó que
+// el contacto es del cliente. Tira InviteProblem si con esa cuenta no se puede.
+export async function inviteMessage(opts: InviteFor & { accountId: string }): Promise<string> {
+  const saved = await accountById(opts.accountId, opts.tenantId);
+  if (!saved) throw new InviteProblem('Esa cuenta de Telegram ya no existe.');
+  const account = await freshAccount(saved);
+  const problem = inviteProblem(account);
+  if (problem) throw new InviteProblem(`${account.label ?? 'La cuenta'}: ${problem}`);
+  return createInvite({ ...opts, username: account.business_username! });
+}
+
+// Guarda un código nuevo para ese contacto y arma el mensaje.
+async function createInvite(opts: InviteFor & { username: string }): Promise<string> {
   const code = Array.from({ length: LENGTH }, () => ALPHABET[randomInt(ALPHABET.length)]).join('');
   const { error } = await supabaseAdmin.from('contact_link_codes').insert({
     tenant_id: opts.tenantId, contact_id: opts.contactId, code,

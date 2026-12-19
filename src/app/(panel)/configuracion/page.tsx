@@ -3,6 +3,7 @@ export const dynamic = 'force-dynamic';
 import { SectionCard } from '@/components/ui/SectionCard';
 import CronRunner from '@/components/CronRunner';
 import AutoMsgToggle from '@/components/AutoMsgToggle';
+import TelegramAutoInviteCard from '@/components/TelegramAutoInviteCard';
 import QuickRepliesManager from '@/components/QuickRepliesManager';
 import WhatsAppNumbersManager from '@/components/WhatsAppNumbersManager';
 import WhatsAppTemplatesManager from '@/components/WhatsAppTemplatesManager';
@@ -47,7 +48,7 @@ export default async function ConfiguracionPage() {
 
       {showCajaConfig && (
         <>
-          <SectionCard title="Notificación de recarga verificada" description="Mensaje que se envía al cliente por WhatsApp al verificar una recarga. Editable, con las variables $monto y $bono.">
+          <SectionCard title="Notificación de recarga verificada" description="Mensaje que se envía al cliente al verificar una recarga. Editable, con las variables $monto y $bono.">
             <AutoMsgToggle />
           </SectionCard>
 
@@ -56,6 +57,8 @@ export default async function ConfiguracionPage() {
           </SectionCard>
         </>
       )}
+
+      {showAccountConfig && <TelegramAutoInviteCard />}
 
       {showOfflineHere && (
         <SectionCard

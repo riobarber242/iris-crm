@@ -8,7 +8,7 @@ import { logActivity, ACTIVITY } from '@/lib/activity-log';
 import { aplicarCargaComprobante, aplicarPagoComprobante, editarMovimientoComprobante } from '@/lib/caja';
 import { creditPlayer } from '@/lib/casino/client';
 import { resolveCasinoCreds } from '@/lib/casino/account';
-import { AUTO_MSG_FLAG_KEY, AUTO_MSG_TEMPLATE_KEY, AUTO_MSG_DEFAULT_TEMPLATE, renderAutoMsg } from '@/lib/auto-msg';
+import { AUTO_MSG_FLAG_KEY, AUTO_MSG_TEMPLATE_KEY, AUTO_MSG_TELEGRAM_TEMPLATE_KEY, AUTO_MSG_DEFAULT_TEMPLATE, renderAutoMsg } from '@/lib/auto-msg';
 import { insertMessage } from '@/lib/messages';
 import { resolveReplyAccount } from '@/lib/channels';
 import { cargaCanal } from '@/lib/carga-canal';
@@ -563,20 +563,21 @@ export async function PATCH(request: Request) {
       const { data: settingRows } = await supabaseAdmin
         .from('settings').select('key, value')
         .eq('tenant_id', session.tenant_id)
-        .in('key', [AUTO_MSG_FLAG_KEY, AUTO_MSG_TEMPLATE_KEY]);
+        .in('key', [AUTO_MSG_FLAG_KEY, AUTO_MSG_TEMPLATE_KEY, AUTO_MSG_TELEGRAM_TEMPLATE_KEY]);
       const settingsByKey = new Map((settingRows ?? []).map((r: any) => [r.key, r.value]));
       const autoMsg = settingsByKey.get(AUTO_MSG_FLAG_KEY) !== 'false';
 
       if (autoMsg) {
         const montoFmt = Number(efectiveMonto).toLocaleString('es-AR');
-        const template = (settingsByKey.get(AUTO_MSG_TEMPLATE_KEY) as string | undefined)?.trim() || AUTO_MSG_DEFAULT_TEMPLATE;
-        // El bono va donde esté `$bono` en el template; si no lo usa, al final.
-        const msg = renderAutoMsg(template, montoFmt, Number(efectiveBono) || 0);
         // await: en serverless, un fire-and-forget no await-eado puede no
         // completarse porque el runtime suspende la instancia al retornar.
         try {
           // Sale por donde mandó el comprobante: su WhatsApp o esa cuenta de Telegram.
           const accountId = await noticeAccount(session.tenant_id, contact, comprobante.source_message_id);
+          const custom = (key: string) => (settingsByKey.get(key) as string | undefined)?.trim();
+          const template = (accountId && custom(AUTO_MSG_TELEGRAM_TEMPLATE_KEY)) || custom(AUTO_MSG_TEMPLATE_KEY) || AUTO_MSG_DEFAULT_TEMPLATE;
+          // El bono va donde esté `$bono` en el template; si no lo usa, al final.
+          const msg = renderAutoMsg(template, montoFmt, Number(efectiveBono) || 0);
           if (accountId) {
             const { data: saved } = await insertMessage({
               contact_id: contact.id, role: 'human', content: msg, tenant_id: session.tenant_id,

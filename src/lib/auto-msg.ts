@@ -4,6 +4,8 @@
 
 export const AUTO_MSG_FLAG_KEY     = 'auto_verificacion_msg';      // 'true' | 'false'
 export const AUTO_MSG_TEMPLATE_KEY = 'auto_verificacion_template'; // texto con $monto (y opcional $bono)
+// El de las cargas que entraron por Telegram. Sin fila = el de siempre.
+export const AUTO_MSG_TELEGRAM_TEMPLATE_KEY = 'auto_verificacion_template_telegram';
 
 // Default = el mensaje histórico (reproduce exactamente el comportamiento previo).
 export const AUTO_MSG_DEFAULT_TEMPLATE = 'Tu recarga de $monto fue confirmada ✅ ¡Ya podés jugar!';

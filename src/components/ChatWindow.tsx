@@ -273,11 +273,13 @@ function parseMedia(raw: string): MediaContent | null {
 
 // Evento de sistema dentro del hilo (NO es una burbuja): p.ej. el click de un
 // botón de plantilla de campaña. Se renderiza como chip centrado. content es
-// JSON { _type:'campaign_event', text, payload }.
-function parseCampaignEvent(raw: string): { text: string | null; payload?: string } | null {
+// JSON { _type:'campaign_event', text, payload }. También las notas para el equipo
+// ({ _type:'system_note', text }), que el cliente no ve.
+function parseCampaignEvent(raw: string): { text: string | null; payload?: string; note?: boolean } | null {
   try {
     const p = JSON.parse(raw);
     if (p?._type === 'campaign_event') return { text: p.text ?? null, payload: p.payload };
+    if (p?._type === 'system_note') return { text: p.text ?? null, note: true };
   } catch {}
   return null;
 }
@@ -343,7 +345,7 @@ type Row = {
   m: Message;
   i: number;
   media: MediaContent | null;
-  event: { text: string | null; payload?: string } | null;
+  event: { text: string | null; payload?: string; note?: boolean } | null;
   body: ReturnType<typeof classifyBody>;
   rel: string;
   fullDate?: string;
@@ -403,10 +405,10 @@ const MessageList = React.memo(function MessageList({
         return (
           <div key={m.id ?? i} style={{ alignSelf: 'center', maxWidth: '85%', margin: '2px 0' }}>
             <div style={{
-              background: '#EDEDED', color: '#555', borderRadius: '12px',
+              background: event.note ? '#FFF3CD' : '#EDEDED', color: event.note ? '#7a5a00' : '#555', borderRadius: '12px',
               padding: '5px 12px', fontSize: '12px', fontWeight: 600, textAlign: 'center',
             }}>
-              ✅ Apretó: {event.text || 'el botón'}
+              {event.note ? `⚠️ ${event.text} (Esta nota la ve solo el equipo.)` : `✅ Apretó: ${event.text || 'el botón'}`}
             </div>
           </div>
         );
